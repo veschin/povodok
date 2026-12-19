@@ -166,14 +166,16 @@ describe("policy refusals", () => {
 
 	test("every refusal line matches the fixed format", async () => {
 		const { run } = recording();
+		// A session of its own: no stored page window of an earlier test can answer page 5.
+		const alone: ToolContext = { cwd: "/tmp/work", sessionManager: { getSessionId: () => "refusal-format" } };
 		const cases = [
-			await executeCommand({ command: "   " }, ctx, deps(run)),
-			await executeCommand({ command: "kill -9 4242" }, ctx, deps(run)),
-			await executeCommand({ command: "chromium --dump-dom about:blank", headless: false }, ctx, { run, verdict: () => verdict(0) }),
-			await executeCommand({ job: "job-999" }, ctx, deps(run)),
-			await executeCommand({ command: "checkpoint save" }, ctx, deps(run)),
-			await executeCommand({ command: "ls", page: -1 }, ctx, deps(run)),
-			await executeCommand({ command: "ls", page: 5 }, ctx, deps(run)),
+			await executeCommand({ command: "   " }, alone, deps(run)),
+			await executeCommand({ command: "kill -9 4242" }, alone, deps(run)),
+			await executeCommand({ command: "chromium --dump-dom about:blank", headless: false }, alone, { run, verdict: () => verdict(0) }),
+			await executeCommand({ job: "job-999" }, alone, deps(run)),
+			await executeCommand({ command: "checkpoint save" }, alone, deps(run)),
+			await executeCommand({ command: "ls", page: -1 }, alone, deps(run)),
+			await executeCommand({ command: "ls", page: 5 }, alone, deps(run)),
 		];
 		for (const out of cases) {
 			expect(out.isError).toBe(true);

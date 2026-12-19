@@ -697,7 +697,7 @@ export function register(pi: Api, deps: RunDeps = {}): void {
 		description:
 			'Run one shell command under host limits. Use for every command, script or CLI call. Call eval-* tools directly as tools, never through this command. Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}',
 		parameters: pi.zod.object({
-			command: pi.zod.string().describe("One shell command line. Absolute paths only."),
+			command: pi.zod.string().describe("One shell command line. Absolute paths only. Omit it when job is given.").optional(),
 			timeout_s: pi.zod.number().int().min(1).max(3600).optional(),
 			cwd: pi.zod.string().optional(),
 			headless: pi.zod.boolean().optional(),
