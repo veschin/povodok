@@ -81,7 +81,7 @@ Feature: Command tool
     Scenario: Light class runs without an extra process
       Given the session cwd is /home/user/project and the host has 8 cores and 16000 MB available
       When the tool bash runs with {"command": "ls -la", "cwd": "/home/user/project"}
-      Then the launch line is exactly ["sh", "-c", "ulimit -v 655360 -t 20; ls -la"] with no systemd-run wrapper
+      Then the launch line is exactly ["sh", "-c", "ulimit -v 655360; ulimit -t 20; ls -la"] with no systemd-run wrapper
       And the answer starts with a status line where "class" is "light" and "limits" is {"threads": 1, "cpuQuotaPct": 50, "memMb": 640, "cpuSeconds": 20}
       And the status line is followed by the trimmed command output
       # src: extension/tools/run.ts:303
@@ -106,7 +106,7 @@ Feature: Command tool
     Scenario: Inner command after sh -c takes the inner class
       Given the session cwd is /home/user/project
       When the tool bash runs with {"command": "sh -c 'ls -la'"}
-      Then the launch line is ["sh", "-c", "ulimit -v 655360 -t 20; ls -la"]
+      Then the launch line is ["sh", "-c", "ulimit -v 655360; ulimit -t 20; ls -la"]
       And the answer status line has "class" "light"
       # src: src/defaults.ts:334
 
@@ -473,7 +473,7 @@ Feature: Command tool
     Scenario: Background start of a builtin class wraps instead of scoping
       Given the session cwd is /home/user/project
       When the tool bash runs with {"command": "grep -r pattern .", "background": true}
-      Then the job launch line is "ulimit -v ... -t ...; grep -r pattern ." with no systemd-run prefix
+      Then the job launch line is "ulimit -v ...; ulimit -t ...; grep -r pattern ." with no systemd-run prefix
       # src: extension/tools/run.ts:294
       # src: src/defaults.ts:50-57
 

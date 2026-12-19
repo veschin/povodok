@@ -725,7 +725,7 @@ Feature: Command policy and limits
     Scenario: wrapCommand applies the class memory and CPU seconds and caps parallelism to the class threads
       Given the limits of class build on profile full with 8 cores and 16000 MB available
       When wrapCommand runs with "make -j8"
-      Then the wrapped command is "ulimit -v 2097152 -t 600; make -j2"
+      Then the wrapped command is "ulimit -v 2097152; ulimit -t 600; make -j2"
       And a -j8 request was lowered to the class ceiling -j2
       # src: src/defaults.ts:338
 

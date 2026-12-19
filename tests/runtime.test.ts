@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import type { ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import { DEDUPE_LINE_THRESHOLD, dedupeLines, jobsOf, run, scoped, startJob, tail, num, str, sessionIdOf, freeDisplay, ensureXvfb, stopXvfb } from "../extension/runtime";
 import { startedPids } from "../src/verdict";
 
@@ -49,7 +49,9 @@ describe("runtime.run", () => {
 });
 
 describe("runtime.scoped", () => {
-	test("runs a command inside its own cgroup with the given ceiling", async () => {
+	// A scope needs the user systemd manager; a container has none.
+	const userSystemd = spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--", "true"]).status === 0;
+	test.skipIf(!userSystemd)("runs a command inside its own cgroup with the given ceiling", async () => {
 		const result = await scoped("cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.max", { cpuQuotaPct: 150, memMb: 256, tasks: 32 }, { timeoutMs: 20000 });
 		expect(result.code).toBe(0);
 		expect(result.stdout.trim()).toBe("150000 100000");
@@ -104,6 +106,9 @@ describe("runtime helpers", () => {
 	});
 	test("freeDisplay never returns the user's :1", () => {
 		expect(freeDisplay()).toBeGreaterThanOrEqual(100);
+	});
+	test("freeDisplay on a host without X sockets still starts at 100", () => {
+		expect(freeDisplay("/nonexistent/.X11-unix")).toBeGreaterThanOrEqual(100);
 	});
 });
 

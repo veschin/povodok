@@ -438,5 +438,6 @@ export function limitsFor(
 export function wrapCommand(command: string, limits: Limits): string {
   const memKb = limits.memMb * 1024;
   const capped = capParallelFlags(command, limits.threads) ?? command;
-  return `ulimit -v ${memKb} -t ${limits.cpuSeconds}; ${capped}`;
+  // Two calls: dash reads one option per ulimit, bash reads both forms.
+  return `ulimit -v ${memKb}; ulimit -t ${limits.cpuSeconds}; ${capped}`;
 }

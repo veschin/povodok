@@ -283,8 +283,9 @@ export const run: Runner = (program, args, options = {}) => {
 
 /** Runs one shell command line; the line reaches `sh -c` exactly once. */
 /** pipefail: the exit code of a pipeline is the failure of its first failing member, not of `tail`. */
+/* dash exits on `set -o pipefail`; the guard enables it where the shell has it. */
 export const shell = (command: string, options: RunOptions = {}): Promise<RunResult> =>
-  run("sh", ["-c", "set -o pipefail 2>/dev/null; " + command], options);
+  run("sh", ["-c", `[ -n "\${BASH_VERSION:-}" ] && set -o pipefail; ${command}`], options);
 
 /** Runs one command inside its own cgroup scope: kernel CPU quota, memory ceiling and task cap. */
 export const scoped = (command: string, limits: ScopeLimits, options: RunOptions = {}): Promise<RunResult> =>
@@ -382,8 +383,8 @@ export function commandEnv(spec: CommandEnv): NodeJS.ProcessEnv {
 // ---- private display
 
 /** Free X display number for a private Xvfb, never below 100 and never the user's :1. */
-export function freeDisplay(): number {
-	const used = new Set(readdirSync("/tmp/.X11-unix"));
+export function freeDisplay(sockets = "/tmp/.X11-unix"): number {
+	const used = new Set(existsSync(sockets) ? readdirSync(sockets) : []);
 	for (let n = 100; n < 200; n += 1) {
 		if (!used.has(`X${n}`) && !existsSync(`/tmp/.X${n}-lock`)) return n;
 	}
