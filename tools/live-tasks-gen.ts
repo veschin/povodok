@@ -1,4 +1,4 @@
-// Fixtures and ground truth of the real-task benchmark (tools/live-tasks.sh): deterministic, no network.
+// Fixtures and ground truth of the real-task benchmark (tools/live-tasks.ts): deterministic, no network.
 // The truth is written beside the fixtures, never inside a task directory the model reads.
 // Usage: bun tools/live-tasks-gen.ts <fixtures-dir>   (a directory under /tmp)
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";

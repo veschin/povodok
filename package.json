@@ -1,14 +1,30 @@
 {
   "name": "povodok",
+  "version": "1.0.0",
   "description": "A leash for coding agents in omp: twelve tools with limits and refusals that name the allowed call.",
   "license": "MIT",
   "private": true,
   "type": "module",
+  "homepage": "https://veschin.github.io/povodok/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/veschin/povodok.git"
+  },
+  "bugs": "https://github.com/veschin/povodok/issues",
+  "keywords": [
+    "omp",
+    "coding-agent",
+    "guardrails",
+    "sandbox"
+  ],
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "bun tools/feature-check.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.12"
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3"
   }
 }

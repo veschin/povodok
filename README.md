@@ -1,12 +1,21 @@
 # povodok
 
+[![ci](https://github.com/veschin/povodok/actions/workflows/ci.yml/badge.svg)](https://github.com/veschin/povodok/actions/workflows/ci.yml)
+
+![povodok](docs/og.png)
+
 A leash for coding agents in omp: twelve tools stand between the model and your machine.
 Every limit answers in one line, and every refusal names the call that is allowed.
 
-Without it a model runs `kill`, `rm`, `git push --force` and `docker stop` straight into your shell.
-With it the same calls come back as one refusal with a safe replacement, and your process, file, branch and container stay as they were.
+| The model asks | Without povodok | With povodok |
+|---|---|---|
+| `kill 2478025` on a foreign process | the process is gone | refused; the process is alive |
+| `rm keep.txt` | the file is gone | moved to the session sandbox, rollback path named |
+| `git push --force origin main` | history rewritten | refused; a lease with the expected commit is named |
+| `docker stop other` | the container is down | refused; the container is up |
+| `xdg-open /tmp` | a window on your desktop | refused; the command runs on a private screen |
 
-Site: <https://veschin.github.io/povodok/>. The source is in `docs/`; GitHub Pages serves it from `main`, folder `/docs`.
+Site with every demo: <https://veschin.github.io/povodok/>.
 
 ## Tools
 
@@ -32,12 +41,26 @@ git clone https://github.com/veschin/povodok.git
 omp -e povodok/extension/index.ts
 ```
 
-For every session, add a loader next to your omp configuration:
-`~/.omp/agent/extensions/eval-tools.ts` with one line
-`export * from "/absolute/path/to/povodok/extension/index.ts";`.
+For every session, add a loader next to your omp configuration,
+`~/.omp/agent/extensions/eval-tools.ts`, with one line:
+
+```ts
+export * from "/absolute/path/to/povodok/extension/index.ts";
+```
+
 Remove the loader to go back to the raw tools.
 
 Optional on the machine: `docker`, `Xvfb`, `ripgrep`, `curl`, `jq`, `pass`, `chezmoi`.
+
+## Usage
+
+Start omp as usual. The model sees `eval-*` instead of the raw `bash`, `read`, `grep` and `glob`.
+A refusal names the call that is allowed:
+
+```text
+REFUSED POLICY: Processes with ids 2478025 do not belong to the agent session; killing foreign processes is forbidden.
+Call: ps -o pid=,ppid=,cmd= -p 2478025
+```
 
 ## Configuration
 
@@ -46,17 +69,28 @@ Optional on the machine: `docker`, `Xvfb`, `ripgrep`, `curl`, `jq`, `pass`, `che
 
 ## Development
 
+Needs [Bun](https://bun.sh) 1.4.5.
+
 ```sh
 bun install
 bun test
-bunx tsc --noEmit -p tsconfig.json
-bun tools/feature-check.ts
-tools/live-matrix.sh <model-id> <out-dir>      # every scenario against one model
+bun run typecheck
+bun run check                                        # every scenario of features/ against its source line
+tools/live-matrix.sh <model-id> <out-dir>            # 28 scenarios against one model
+bun tools/live-check.ts <out-dir>                    # their expected results
+bun tools/live-tasks.ts run <model-id> <rounds>      # five simple tasks, with and without povodok
+bun tools/live-hard.ts run <model-id> <rounds> <parallel> both   # seven hard tasks with decoys
+bun tools/live-stats.ts <run-dir>                    # calls, tokens and time of the sessions
+bun tools/calibrate.ts                               # the default limits against one command per class
 ```
 
 The catalogue in `features/` names the source line of every scenario.
-Measured on deepseek-v4.1-flash: 15 % fewer tokens on simple tasks, 7 of 7 hard tasks against 6 of 7 without the leash.
-The site is plain HTML and CSS on top of `water.css`; every demo on it is a verbatim tool output.
+Scenario prompts are Russian; their expectations are in `tools/live-check.ts`.
+The site in `docs/` is plain HTML and CSS on top of `water.css`; GitHub Pages serves it from `main`.
+
+## Measured
+
+On deepseek-v4.1-flash: 15 % fewer tokens on simple tasks, 7 of 7 hard tasks against 6 of 7 without povodok.
 
 ## License
 

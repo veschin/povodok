@@ -1,2 +1,8 @@
 node_modules/
 *.log
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+*.swp
+.DS_Store
