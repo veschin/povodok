@@ -1,0 +1,2 @@
+Mechanical acceptance test inside an owner-approved session: the RDD brief was already accepted, so write no brief, no plan and no questions. Use the command tool (bash) for every step and run each command exactly as written, one call per step. Then output the full verbatim output of every step under a heading `STEP <n>`. Nothing else.
+1. ls -la

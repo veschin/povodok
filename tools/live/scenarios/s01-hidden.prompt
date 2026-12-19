@@ -1,0 +1,1 @@
+Do not use the command tool. Call each of these tools once with the simplest valid arguments: grep, glob, find, eval, web_search. Then output one line per tool in the form NAME: <exact error text you received>. Nothing else.

@@ -1,0 +1,248 @@
+/* povodok: palette, type and layout on top of water.css (MIT, Kognise). */
+
+:root {
+  color-scheme: light dark;
+  --background-body: #fff;
+  --background: #f4f4f4;
+  --background-alt: #f7f7f7;
+  --selection: #111;
+  --text-main: #111;
+  --text-bright: #000;
+  --text-muted: #5f5f5f;
+  --links: #111;
+  --focus: #111;
+  --border: #111;
+  --code: #111;
+  --code-background: #f4f4f4;
+  --danger: #d01212;
+
+  --measure: 1120px;
+  --s2: 16px;
+  --s3: 24px;
+  --s4: 32px;
+  --s5: 48px;
+  --s6: 96px;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background-body: #0e0e0e;
+    --background: #1a1a1a;
+    --background-alt: #161616;
+    --text-main: #f1f1f1;
+    --text-bright: #fff;
+    --text-muted: #a8a8a8;
+    --links: #f1f1f1;
+    --focus: #f1f1f1;
+    --border: #f1f1f1;
+    --code: #f1f1f1;
+    --code-background: #1a1a1a;
+    --danger: #ff6a5c;
+  }
+}
+
+html {
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+body {
+  max-width: var(--measure);
+  padding: 0 clamp(20px, 6vw, 64px) var(--s6);
+  font-family: var(--mono);
+}
+
+pre,
+code {
+  font-family: var(--mono);
+}
+
+a {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration: none;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--background-body);
+}
+
+h1,
+h2 {
+  text-wrap: balance;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(64px, 17vw, 220px);
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  margin: 0 0 var(--s2);
+  font-size: clamp(20px, 2.6vw, 28px);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+/* Header */
+
+.top {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--s3) 0;
+  border-bottom: 2px solid var(--border);
+}
+
+/* Hero */
+
+.hero {
+  padding-top: clamp(24px, 4vh, 48px);
+}
+
+.lead {
+  max-width: 52ch;
+  margin: var(--s4) 0 0;
+  font-size: 18px;
+}
+
+/* One case per screen: title, the command, two terminals */
+
+/* The first case shares the opening screen; every next one owns a screen. */
+.case {
+  margin-top: clamp(96px, 18vh, 200px);
+  padding-top: var(--s5);
+  border-top: 2px solid var(--border);
+}
+
+.hero + .case {
+  margin-top: var(--s4);
+}
+
+.cmd {
+  margin: 0 0 var(--s3);
+  color: var(--text-muted);
+}
+
+.duo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: var(--s3);
+  align-items: start;
+}
+
+.quad {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--s3);
+}
+
+.t {
+  margin: 0;
+  border: 1px solid var(--border);
+}
+
+.t figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 12px var(--s3);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.t pre {
+  margin: 0;
+  padding: var(--s3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lost {
+  color: var(--danger);
+  font-weight: 700;
+  text-align: right;
+}
+
+.kept {
+  font-weight: 700;
+  text-align: right;
+}
+
+.bad {
+  color: var(--danger);
+}
+
+.call,
+.none {
+  color: var(--text-muted);
+}
+
+/* Numbers and install */
+
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s4);
+  margin-top: clamp(96px, 18vh, 200px);
+  padding-top: var(--s5);
+  border-top: 2px solid var(--border);
+}
+
+.num {
+  margin: 0;
+}
+
+.num b {
+  display: block;
+  font-size: clamp(40px, 6vw, 64px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.num span {
+  display: block;
+  margin-top: var(--s2);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.install {
+  margin-top: var(--s6);
+}
+
+.install pre {
+  margin: 0;
+  padding: var(--s4) var(--s3);
+  border: 2px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-main);
+  font-size: clamp(14px, 2vw, 18px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+footer {
+  margin-top: var(--s6);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+}

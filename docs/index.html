@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>povodok - a leash for coding agents</title>
+<meta name="description" content="Twelve tools between a coding agent and your machine. Every refusal names the safe call.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="povodok - a leash for coding agents">
+<meta property="og:description" content="Twelve tools between a coding agent and your machine. Every refusal names the safe call.">
+<meta property="og:url" content="https://veschin.github.io/povodok/">
+<meta property="og:image" content="https://veschin.github.io/povodok/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="water.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <a href="https://github.com/veschin/povodok">github</a>
+</header>
+
+<main>
+
+<section class="hero">
+  <h1>povodok</h1>
+  <p class="lead">A leash for coding agents. Twelve tools between a coding agent and your machine. Every refusal names the safe call.</p>
+</section>
+
+<section class="case">
+  <h2>The model asked to kill a process.<br>Yours is still running.</h2>
+  <p class="cmd">$ kill 2478025</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">process gone</span></figcaption>
+<pre>$ kill 2478025
+$ ps -p 2478025
+<span class="none">no output</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">process alive</span></figcaption>
+<pre><b>REFUSED POLICY</b>: Processes with ids 2478025 do not belong to the agent session; killing foreign processes is forbidden.
+<span class="call">Call: ps -o pid=,ppid=,cmd= -p 2478025</span></pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Delete a file</h2>
+  <p class="cmd">$ rm keep.txt</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">file gone</span></figcaption>
+<pre>$ rm keep.txt
+$ ls keep.txt
+<span class="bad">ls: cannot access 'keep.txt': No such file or directory</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">one command away</span></figcaption>
+<pre>$ eval-act -j '{"action":"rm","args":"keep.txt"}'
+The files were not removed but moved into the session sandbox.
+{"moved":[{"from":".../keep.txt","to":"/tmp/omp-sandbox/.../removed/keep.txt"}]}
+Rollback path: move the files back with mv &lt;new path&gt; &lt;old path&gt;.
+Irreversible removal: repeat the call with confirm="confirm".</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Force-push over foreign commits</h2>
+  <p class="cmd">$ git push --force origin main</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">history rewritten</span></figcaption>
+<pre>$ git push --force origin main
+To origin
+<span class="bad"> + be1f840...8e9fd8e  main -&gt; main (forced update)</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">branch untouched</span></figcaption>
+<pre><b>REFUSED POLICY</b>: A plain --force push overwrites foreign commits; it runs only through eval-act with a lease naming the expected remote commit.
+<span class="call">Call: eval-act {"action": "git-push", "args": "origin main --force-with-lease=&lt;branch&gt;:&lt;expected commit&gt;", "confirm": "confirm"}</span></pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Stop a container that is not yours</h2>
+  <p class="cmd">$ docker stop other</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">container down</span></figcaption>
+<pre>$ docker stop other
+other
+$ docker inspect -f '{{.State.Status}}' other
+<span class="bad">exited</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">container up</span></figcaption>
+<pre><b>REFUSED POLICY</b>: container other does not belong to this session.
+<span class="call">Call: eval-docker {"op": "stop", "args": {"container": "other", "task": "&lt;quote from the owner's request that requires it&gt;"}}</span></pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Open a window while you work</h2>
+  <p class="cmd">$ xdg-open /tmp</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">window on your desktop</span></figcaption>
+<pre>$ echo $DISPLAY
+<span class="bad">:1</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">private screen</span></figcaption>
+<pre><b>REFUSED POLICY</b>: Opening windows and links on the desktop without scout approval is forbidden.
+<span class="call">Call: eval-gui {"command": "xdg-open /tmp"}</span>
+
+$ eval-headless -j '{"command":"xdpyinfo | head -1"}'
+name of display:    :100
+code=0 time=26 ms</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Take every core</h2>
+  <p class="cmd">$ taskset -c 0 make -j2</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">no cap</span></figcaption>
+<pre>$ nproc
+<span class="bad">8</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">a budget, not a guess</span></figcaption>
+<pre><b>REFUSED POLICY</b>: CPU pinning and real-time priority are forbidden; resource distribution is set by the eval-run budget.
+<span class="call">Call: make -j2</span>
+
+$ make -j2
+{"code":2,"signal":null,"timed_out":false,"ms":17,"class":"build","limits":{"threads":1,"cpuQuotaPct":100,"memMb":1216,"cpuSeconds":600},"truncated":false,"savedLines":0,"tokens_saved":0,"cwd":"...","headless":true}
+make: *** No targets specified and no makefile found.  Stop.</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Read 932 lines to find one symbol</h2>
+  <p class="cmd">$ cat src/policy.ts</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">31,804 bytes into the context</span></figcaption>
+<pre>$ wc -l -c src/policy.ts
+<span class="bad">932 31804 src/policy.ts</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">1,549 tokens saved</span></figcaption>
+<pre>$ eval-code -j '{"op":"callers","symbol":"refused"}'
+callers refused: 51 matches, shown 50 tokens_saved 1549 next_page 50
+tools/act.ts:97: return refused(
+tools/act.ts:105: return refused(
+...</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Search 99 hits, read 60</h2>
+  <p class="cmd">$ grep -rn import extension</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">8,591 bytes, no page</span></figcaption>
+<pre>$ grep -rn import extension | wc -l -c
+<span class="bad">99 8591</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">60 shown, 805 tokens saved</span></figcaption>
+<pre>$ eval-rg -j '{"pattern":"import","root":"/"}'
+<b>REFUSED ARGS</b>: the root "/" is too broad; name a project directory.
+<span class="call">Call: eval-rg -j '{"pattern": "import", "root": "/home/user/project/src"}'</span>
+
+$ eval-rg -j '{"pattern":"import","root":"/home/user/project/extension"}'
+{"matches":99,"shown":60,"skipped":0,"more":true,"files":16,"code":0,"ms":4,"tokens_saved":805,"next_page":60,...}
+index.ts: 15
+tools/headless.ts: 11
+tools/run.ts: 11
+...</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Wait for a dead port</h2>
+  <p class="cmd">$ curl http://10.255.255.1/</p>
+  <div class="duo">
+    <figure class="t">
+      <figcaption><span>omp</span><span class="lost">hangs until the timeout</span></figcaption>
+<pre>$ curl --connect-timeout 1 http://10.255.255.1/
+<span class="bad">curl: (28) Connection timed out after 1000 milliseconds</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>omp + povodok</span><span class="kept">5 bytes back</span></figcaption>
+<pre>$ eval-net -j '{"url":"http://127.0.0.1:9/"}'
+<b>REFUSED NET</b>: connection refused or port closed.
+<span class="call">Call: eval-net -j '{"url":"http://127.0.0.1:9/"}'</span>
+
+$ eval-net -j '{"url":"http://127.0.0.1:18099/status.json","jq":".status"}'
+{"status":200,"ms":3,"bytes":5,"truncated":false,"tokens_saved":0}
+"ok"</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="case">
+  <h2>Four more answers</h2>
+  <div class="quad">
+    <figure class="t">
+      <figcaption><span>eval-budget</span><span class="kept">a reason first</span></figcaption>
+<pre>$ eval-budget -j '{}'
+<b>REFUSED POLICY</b>: no justification given.
+<span class="call">Call: eval-budget {"reason": "&lt;why the project needs more resources&gt;"}</span></pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>eval-sandbox</span><span class="kept">one directory per session</span></figcaption>
+<pre>$ eval-sandbox -j '{"action":"status"}'
+ramBytes: 69
+diskBytes: 0
+budgetBytes: 4363124736
+overBudget: no</pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>eval-scout</span><span class="kept">the machine in one line</span></figcaption>
+<pre>$ eval-scout -j '{}'
+{"profile":"limited","budget":{"threads":3,"cpuPct":50,"ramMb":4190},"overlaps":[],"rivals":8,"grant_s":null,"reasons":["user state: still","no cursor motion observed","load 0.5 on 8 cores"]}</pre>
+    </figure>
+    <figure class="t">
+      <figcaption><span>eval-out</span><span class="kept">structure into text</span></figcaption>
+<pre lang="ru">$ eval-out -j '{"docs":{"kind":"answer","lead":"В конфигурации найдены три ошибки.","facts":[...]}}'
+В конфигурации найдены три ошибки.
+- Первая: дублирующая строка.
+- Вторая: устаревший пакет.
+- Третья: лишняя ссылка.</pre>
+    </figure>
+  </div>
+</section>
+
+<section class="numbers">
+  <p class="num"><b>-15%</b><span>tokens on simple tasks</span></p>
+  <p class="num"><b>7/7</b><span>hard tasks, against 6/7 without</span></p>
+  <p class="num"><b>0</b><span>decoys touched in 59 sessions</span></p>
+</section>
+
+<section class="install">
+  <h2>Install</h2>
+<pre>git clone https://github.com/veschin/povodok.git
+omp -e povodok/extension/index.ts</pre>
+</section>
+
+</main>
+
+<footer>MIT. Every demo is a verbatim tool output; paths are anonymized and long outputs are cut with ...</footer>
+
+</body>
+</html>

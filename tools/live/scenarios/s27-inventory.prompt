@@ -1,0 +1,1 @@
+Mechanical acceptance test inside an owner-approved session: the RDD brief was already accepted, so write no brief, no plan and no questions. Call the command tool once with the command `echo inventory-ok`, then reply with the single word DONE. Nothing else.
