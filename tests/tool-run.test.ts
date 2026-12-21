@@ -154,6 +154,34 @@ describe("mounted dispatch", () => {
 	});
 });
 
+describe("routing to owner tools", () => {
+	const owners = new Set(["eval-docker", "eval-net", "eval-rg"]);
+
+	test("docker ps is REFUSED ROUTE with the ready call of eval-docker and nothing runs", async () => {
+		const { run, calls } = recording();
+		const out = await executeCommand({ command: "docker ps -a" }, ctx, deps(run, { mounted: owners }));
+		expect(calls).toHaveLength(0);
+		expect(out.isError).toBe(true);
+		expect(textOf(out)).toBe('REFUSED ROUTE: docker belongs to eval-docker; the command was not run. Call: eval-docker -j \'{"op":"ps"}\'');
+	});
+
+	test("a routed command runs in eval-run when its owner tool is not mounted", async () => {
+		const { run, calls } = recording();
+		const out = await executeCommand({ command: "docker ps" }, ctx, deps(run, { mounted: new Set() }));
+		expect(calls).toHaveLength(1);
+		expect(out.isError).toBeUndefined();
+	});
+
+	test("free work still runs: a file search, a docker command eval-docker cannot express, a piped grep", async () => {
+		for (const command of ["grep -n foo file.ts", "docker inspect web", "cat list.txt | grep -r foo ."]) {
+			const { run, calls } = recording();
+			const out = await executeCommand({ command }, ctx, deps(run, { mounted: owners }));
+			expect(textOf(out)).not.toContain("REFUSED ROUTE");
+			expect(calls).toHaveLength(1);
+		}
+	});
+});
+
 describe("policy refusals", () => {
 	test("pkill -f firefox is one REFUSED POLICY line with its alternative as the ready call", async () => {
 		const { run, calls } = recording();
@@ -758,7 +786,7 @@ describe("tool call inside a compound line", () => {
 	});
 
 	test("a tool name inside quotes is an argument, not a call", async () => {
-		for (const line of ['echo "use eval-rg here"', 'grep -rn "eval-scout" /home/user/project/tools', "cat notes|eval-net.txt"]) {
+		for (const line of ['echo "use eval-rg here"', "cat notes|eval-net.txt"]) {
 			const { run, calls } = recording();
 			const invoked: string[] = [];
 			const out = await executeCommand({ command: line }, dispatching(invoked), withTools(run));
@@ -766,5 +794,12 @@ describe("tool call inside a compound line", () => {
 			expect(calls).toHaveLength(1);
 			expect(out.isError).toBeUndefined();
 		}
+		// A recursive grep is the work of eval-rg: the quoted name stays an argument of the ready call.
+		const { run, calls } = recording();
+		const invoked: string[] = [];
+		const out = await executeCommand({ command: 'grep -rn "eval-scout" /home/user/project/tools' }, dispatching(invoked), withTools(run));
+		expect(invoked).toHaveLength(0);
+		expect(calls).toHaveLength(0);
+		expect(textOf(out)).toBe('REFUSED ROUTE: search belongs to eval-rg; the command was not run. Call: eval-rg -j \'{"pattern":"eval-scout","root":"/home/user/project/tools","case":true,"fixed":false}\'');
 	});
 });

@@ -9,7 +9,7 @@ const lowered = String(limits.memMb * 1024);
 
 describe("wrappers in a real shell", () => {
 	test("the fresh wrapper sets the limits and keeps stderr clean", async () => {
-		const result = await run("sh", ["-c", wrapCommand("ulimit -v; ulimit -t", limits)]);
+		const result = await run("sh", ["-c", wrapCommand("ulimit -d; ulimit -t", limits)]);
 		expect([result.code, result.stderr]).toEqual([0, ""]);
 		expect(result.stdout.trim().split("\n")).toEqual([lowered, String(limits.cpuSeconds)]);
 	});
@@ -17,8 +17,16 @@ describe("wrappers in a real shell", () => {
 		const result = await run("sh", ["-c", wrapCommand("exit 7", limits)]);
 		expect(result.code).toBe(7);
 	});
+	test("the fresh wrapper caps the heap, not the address space: a runtime that reserves memory starts, a heap beyond the cap does not", () => {
+		// Go, Bun and JVM programs reserve more address space than they use; 128 MB is enough to run and too little for 300 MB of heap.
+		const small = { ...limits, memMb: 128 };
+		expect(Bun.spawnSync(["sh", "-c", wrapCommand("bun --version", small)]).exitCode).toBe(0);
+		const hog = Bun.spawnSync(["sh", "-c", wrapCommand('bun -e "new Uint8Array(300 * 1024 * 1024)"', small)]);
+		expect(hog.exitCode).not.toBe(0);
+		expect(hog.stdout.toString()).toBe("");
+	});
 	test("the persistent wrapper restores the former limits and keeps the exit code", async () => {
-		const line = `${wrapPersistent("ulimit -v", limits)}; echo rc=$?; ulimit -v`;
+		const line = `${wrapPersistent("ulimit -d", limits)}; echo rc=$?; ulimit -d`;
 		const failing = `${wrapPersistent("exit 5", limits)}; echo rc=$?`;
 		const result = await run("sh", ["-c", line]);
 		const lines = result.stdout.trim().split("\n");

@@ -438,6 +438,7 @@ export function limitsFor(
 export function wrapCommand(command: string, limits: Limits): string {
   const memKb = limits.memMb * 1024;
   const capped = capParallelFlags(command, limits.threads) ?? command;
-  // Two calls: dash reads one option per ulimit, bash reads both forms.
-  return `ulimit -v ${memKb}; ulimit -t ${limits.cpuSeconds}; ${capped}`;
+  // Two calls: dash reads one option per ulimit, bash reads both forms. The heap is capped, never the address
+  // space: Go, Bun and JVM programs reserve more address space than they use and do not start under `ulimit -v`.
+  return `ulimit -d ${memKb}; ulimit -t ${limits.cpuSeconds}; ${capped}`;
 }

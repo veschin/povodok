@@ -81,7 +81,7 @@ Feature: Command tool
     Scenario: Light class runs without an extra process
       Given the session cwd is /home/user/project and the host has 8 cores and 16000 MB available
       When the tool bash runs with {"command": "ls -la", "cwd": "/home/user/project"}
-      Then the launch line is exactly ["sh", "-c", "ulimit -v 655360; ulimit -t 20; ls -la"] with no systemd-run wrapper
+      Then the launch line is exactly ["sh", "-c", "ulimit -d 655360; ulimit -t 20; ls -la"] with no systemd-run wrapper
       And the answer starts with a status line where "class" is "light" and "limits" is {"threads": 1, "cpuQuotaPct": 50, "memMb": 640, "cpuSeconds": 20}
       And the status line is followed by the trimmed command output
       # src: extension/tools/run.ts:303
@@ -106,7 +106,7 @@ Feature: Command tool
     Scenario: Inner command after sh -c takes the inner class
       Given the session cwd is /home/user/project
       When the tool bash runs with {"command": "sh -c 'ls -la'"}
-      Then the launch line is ["sh", "-c", "ulimit -v 655360; ulimit -t 20; ls -la"]
+      Then the launch line is ["sh", "-c", "ulimit -d 655360; ulimit -t 20; ls -la"]
       And the answer status line has "class" "light"
       # src: src/defaults.ts:334
 
@@ -473,7 +473,7 @@ Feature: Command tool
     Scenario: Background start of a builtin class wraps instead of scoping
       Given the session cwd is /home/user/project
       When the tool bash runs with {"command": "grep -r pattern .", "background": true}
-      Then the job launch line is "ulimit -v ...; ulimit -t ...; grep -r pattern ." with no systemd-run prefix
+      Then the job launch line is "ulimit -d ...; ulimit -t ...; grep -r pattern ." with no systemd-run prefix
       # src: extension/tools/run.ts:294
       # src: src/defaults.ts:50-57
 
@@ -572,6 +572,45 @@ Feature: Command tool
       When executeCommand runs with "bash -c 'pkill -f firefox'"
       Then the answer is REFUSED POLICY and the launch never happens
       # src: extension/tools/run.ts:555
+
+  Rule: A command that belongs to another tool is refused with that tool's ready call
+
+    Scenario: docker ps through the command tool is REFUSED ROUTE with the eval-docker call and never runs
+      Given the owner tools eval-docker, eval-net and eval-rg are mounted
+      When executeCommand runs with "docker ps -a"
+      Then the answer is REFUSED ROUTE naming eval-docker and the launch never happens
+      # src: extension/tools/run.ts:493-495
+
+    Scenario: wrappers, inner shells, pipelines and chains do not hide the command
+      Given the owner tools eval-docker, eval-net and eval-rg are mounted
+      When executeCommand runs with "sudo docker ps", "env X=1 docker ps", "sh -c 'docker ps'", "docker ps | grep web", "echo ok && docker ps"
+      Then every answer is REFUSED ROUTE naming eval-docker
+      # src: src/route.ts:409-435
+
+    Scenario: docker run carries the options eval-docker knows and names an unnamed container
+      Given the owner tool eval-docker is mounted
+      When the router reads "docker run --rm -v /tmp/work:/src -w /src -e A=1 alpine:3.20 sh -c 'cat /src/a'"
+      Then the ready call is eval-docker with op run, the volumes, the workdir, the environment and the command
+      And the same arguments sent to eval-docker reach docker with the mount and the command
+      # src: src/route.ts:183-212
+
+    Scenario: curl, wget, rg, recursive grep and ag are refused with the call of eval-net or eval-rg
+      Given the owner tools eval-net and eval-rg are mounted and the working directory is /tmp/work
+      When the router reads "curl -s https://example.com", "wget -qO- https://example.com", "rg tariff .", "grep -rn tariff .", "ag tariff ."
+      Then the ready calls go to eval-net, eval-net, eval-rg, eval-rg and eval-rg with an absolute root
+      # src: src/route.ts:246-272
+
+    Scenario: a command the owner cannot express and a segment fed by a pipe stay in the command tool
+      Given the owner tools eval-docker, eval-net and eval-rg are mounted
+      When the router reads "docker run --network host alpine", "docker compose up -d", "curl -o page.html https://example.com", "grep -n foo file.ts", "ls | rg foo"
+      Then the router answers null for every line and the command runs in the command tool
+      # src: src/route.ts:38-84
+
+    Scenario: the inventory names the command tool as the tool for work no other tool owns
+      Given a system prompt with the inventory heading
+      When the before_agent_start event arrives
+      Then the command tool line names docker, curl, wget, rg and recursive grep as refused with the ready call of their tool
+      # src: extension/hooks/session.ts:25-27
 
   Rule: The native bash guard screens the same local scripts
 

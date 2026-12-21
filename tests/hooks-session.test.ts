@@ -232,7 +232,7 @@ describe("tool_call on bash", () => {
 		const next = result?.input?.command;
 		expect(typeof next).toBe("string");
 		const wrapped = next as string;
-		expect(wrapped).toContain("ulimit -v");
+		expect(wrapped).toContain("ulimit -d");
 		expect(wrapped).toContain("ls -la");
 		expect(wrapped).not.toContain("systemd-run");
 	});
@@ -315,7 +315,7 @@ describe("tool_call on bash", () => {
 		const result = await callTool(api, "ls");
 		const wrapped = result?.input?.command;
 		// minimal profile gives light commands 30% of the 640 MB builtin cap
-		expect(wrapped).toContain("ulimit -v 196608");
+		expect(wrapped).toContain("ulimit -d 196608");
 	});
 });
 

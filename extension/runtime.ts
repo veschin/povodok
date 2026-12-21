@@ -144,8 +144,8 @@ export const MAX_OUTPUT = 6000;
 export const text = (value: string): ToolResult => ({ content: [{ type: "text", text: value }] });
 export const fail = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
-/** The whole error taxonomy a model has to learn: eight codes, one line each. */
-export type RefusalCode = "POLICY" | "ARGS" | "STATE" | "LIMIT" | "NET" | "HOST" | "INTERNAL";
+/** The whole error taxonomy a model has to learn: nine codes, one line each. */
+export type RefusalCode = "POLICY" | "ROUTE" | "ARGS" | "STATE" | "LIMIT" | "NET" | "HOST" | "INTERNAL";
 
 /** Compact refusal for a model: `REFUSED <CODE>: <reason>. Call: <ready call>`. */
 export const refused = (code: RefusalCode, reason: string, readyCall: string): ToolResult =>

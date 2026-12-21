@@ -49,7 +49,7 @@ Feature: Docker with session ownership
     Scenario: An unknown key of run is refused with the valid keys before docker runs
       Given the docker daemon is reachable but no container was started yet
       When the model calls eval-docker with {"op": "run", "args": {"name": "demo", "image": "alpine", "foo": "bar"}}
-      Then the result is a refusal 'REFUSED ARGS: unknown key "foo"; valid keys: name, image, cmd, detach, rm, cpus, memoryMb, pids, env, ports, workdir. Call: eval-docker {"op": "run", "args": {"name": "demo", "image": "alpine"}}' and no container was created
+      Then the result is a refusal 'REFUSED ARGS: unknown key "foo"; valid keys: name, image, cmd, detach, rm, cpus, memoryMb, pids, env, ports, volumes, workdir. Call: eval-docker {"op": "run", "args": {"name": "demo", "image": "alpine"}}' and no container was created
       # src: extension/tools/docker.ts:85-88
 
     Scenario: command is accepted as the name of cmd and keys next to op as args

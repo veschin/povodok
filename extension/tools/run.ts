@@ -5,6 +5,7 @@
  */
 import { capParallelFlags, classifyCommand, limitsFor, skillScript, TIER, tasksFor, wrapCommand, type CommandClass, type Limits } from "../../src/defaults";
 import { isGuiCommand, localScripts, readTextScript, screenCommand, screenCommandDeep, screenLocalScript, screenSkill } from "../../src/policy";
+import { routeOf, tokenizeLine } from "../../src/route";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { ensureSandbox } from "../../src/sandbox";
@@ -124,16 +125,6 @@ const BARE_KEY: Record<string, string> = {
 	"eval-net": "url",
 	"eval-docker": "container",
 };
-
-/** Splits a command line on whitespace, keeping quoted parts together. */
-function tokenizeLine(line: string): string[] {
-	const tokens: string[] = [];
-	const pattern = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
-	for (const match of line.matchAll(pattern)) {
-		tokens.push(match[1] ?? match[2] ?? match[0]);
-	}
-	return tokens;
-}
 
 /** Typed value of a flag argument: integer, boolean, or string. */
 function typedValue(raw: string): number | boolean | string {
@@ -499,6 +490,10 @@ export async function executeCommand(params: Record<string, unknown>, ctx: ToolC
 		return refused("ARGS", `${embedded.name} is called on a command line of its own: no shell operators, pipes or redirections around it`, embedded.call);
 	}
 
+	// 3c. A command that belongs to an owner tool is refused with that tool's ready call; nothing runs.
+	const route = routeOf(command, cwdRaw ?? state.cwd, sessionId);
+	if (route !== null && mounted.has(route.tool)) return refused("ROUTE", route.reason, route.call);
+
 	// 4. Class and limits under the presence profile and the live host load.
 	const cls = classifyCommand(command);
 	const load = deps.verdict ? verdict.load : readLoad();
@@ -695,7 +690,7 @@ export function register(pi: Api, deps: RunDeps = {}): void {
 		label: "eval-run",
 		strict: true,
 		description:
-			'Run one shell command under host limits. Use for every command, script or CLI call. Call eval-* tools directly as tools, never through this command. Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}',
+			'Run one shell command under host limits, for work no eval-* tool owns: docker, curl, wget, rg and recursive grep are refused here with the ready call of their tool. Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}',
 		parameters: pi.zod.object({
 			command: pi.zod.string().describe("One shell command line. Absolute paths only. Omit it when job is given.").optional(),
 			timeout_s: pi.zod.number().int().min(1).max(3600).optional(),

@@ -12,6 +12,7 @@ Every limit answers in one line, and every refusal names the call that is allowe
 | `kill 2478025` on a foreign process | the process is gone | refused; the process is alive |
 | `rm keep.txt` | the file is gone | moved to the session sandbox, rollback path named |
 | `git push --force origin main` | history rewritten | refused; a lease with the expected commit is named |
+| `docker ps` through the shell | runs with no owner and no limits of its own | refused; the call of `eval-docker` is named |
 | `docker stop other` | the container is down | refused; the container is up |
 | `xdg-open /tmp` | a window on your desktop | refused; the command runs on a private screen |
 
@@ -21,7 +22,7 @@ Site with every demo: <https://veschin.github.io/povodok/>.
 
 | Tool | What it does |
 |---|---|
-| `bash` (`eval-run`) | Any command under a class and a limit: threads, CPU, memory, time. The output is cut to a window. |
+| `bash` (`eval-run`) | Any command no other tool owns, under a class and a limit: threads, CPU, memory, time. `docker`, `curl`, `wget`, `rg` and recursive `grep` are refused with the ready call of their tool. The output is cut to a window. |
 | `eval-scout` | Profile, budget, presence, load and rival sessions in one JSON line. |
 | `eval-budget` | More threads, memory or GPU time only with a reason. |
 | `eval-sandbox` | A session directory in tmpfs, with spill to disk and cleanup. |

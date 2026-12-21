@@ -24,7 +24,7 @@ const COMMAND_TOOL = "bash";
 /** The command tool in the inventory: by its role, never as one name among the native tools. */
 export const COMMAND_TOOL_LINE =
 	"bash: the proxy command tool (label eval-run). JSON input; one command; limits per command. " +
-	"Every command, script or CLI call goes through it; eval-* tools are listed under Tool Commands.";
+	"Every command goes through it; docker, curl, wget, rg and recursive grep are refused with the ready call of their eval-* tool, listed under Tool Commands.";
 
 /** The heading and, in the list mode of the host, the one line of names after it; a signature block is left alone. */
 const INVENTORY_HEADING = /(^|\n)# Tool Inventory\n((?:[\w-]+(?:, [\w-]+)*\n)?)/g;

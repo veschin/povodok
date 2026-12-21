@@ -73,7 +73,7 @@ function stringList(value: unknown): string[] | undefined {
 }
 
 /** Keys of the run arguments; any other key is a slip that would otherwise be dropped in silence. */
-const RUN_KEYS = ["name", "image", "cmd", "detach", "rm", "cpus", "memoryMb", "pids", "env", "ports", "workdir"] as const;
+const RUN_KEYS = ["name", "image", "cmd", "detach", "rm", "cpus", "memoryMb", "pids", "env", "ports", "volumes", "workdir"] as const;
 
 function parseRunParams(a: Args): d.RunParams | string {
 	const name = str(a.name);
@@ -107,6 +107,7 @@ function parseRunParams(a: Args): d.RunParams | string {
 		pids: a.pids === undefined ? undefined : num(a.pids, 256),
 		env,
 		ports,
+		volumes: stringList(a.volumes),
 		workdir: a.workdir === undefined ? undefined : str(a.workdir),
 	};
 }
@@ -553,7 +554,7 @@ export function register(pi: Api, deps: Deps = {}): void {
 		name: "eval-docker",
 		label: "eval-docker",
 		description:
-			"Run docker and compose stacks safely with session ownership. List, run, exec, logs and df work freely; stop, rm, prune and compose-down act on session containers, and on any other container only with \"task\" quoting the owner's request that requires it. Example: eval-docker {\"op\": \"ps\"}",
+			"Run docker and compose stacks safely with session ownership. List, run, exec, logs and df work freely; stop, rm, prune and compose-down act on session containers, and on any other container only with \"task\" quoting the owner's request that requires it. Example: eval-docker {\"op\": \"ps\"}. Example of a run: eval-docker {\"op\": \"run\", \"args\": {\"name\": \"demo\", \"image\": \"alpine\", \"cmd\": [\"ls\"], \"volumes\": [\"/host:/container\"]}}",
 		parameters: pi.zod.object({
 			op: pi.zod.string(),
 			args: argsSchema,

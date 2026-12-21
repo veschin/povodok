@@ -273,7 +273,7 @@ describe("wrapCommand", () => {
   const limits: Limits = { threads: 2, cpuQuotaPct: 100, memMb: 2048, cpuSeconds: 60, nice: 10 };
 
   test("exact wrapper format: limits are set once for a fresh shell", () => {
-    expect(wrapCommand("cargo build", limits)).toBe("ulimit -v 2097152; ulimit -t 60; cargo build");
+    expect(wrapCommand("cargo build", limits)).toBe("ulimit -d 2097152; ulimit -t 60; cargo build");
   });
   test("inserts the command as is", () => {
     expect(wrapCommand("make  all  fast", limits)).toContain("make  all  fast");
@@ -299,7 +299,7 @@ describe("wrapCommand", () => {
   });
   test("memory is passed in KiB", () => {
     const big: Limits = { ...limits, memMb: 16384 };
-    expect(wrapCommand("x", big)).toContain("ulimit -v 16777216; ulimit -t");
+    expect(wrapCommand("x", big)).toContain("ulimit -d 16777216; ulimit -t");
   });
   test("cpu seconds come from limits", () => {
     const long: Limits = { ...limits, cpuSeconds: 1800 };

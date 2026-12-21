@@ -29,6 +29,8 @@ export interface RunParams {
   pids?: number;
   env?: Record<string, string>;
   ports?: Array<{ host: number; container: number }>;
+  /** Host paths mounted into the container, as `host:container[:mode]`. */
+  volumes?: string[];
   workdir?: string;
 }
 
@@ -119,6 +121,7 @@ export function run(sessionId: string, p: RunParams): DockerOp {
       args.push("-p", `127.0.0.1:${port.host}:${port.container}`);
     }
   }
+  for (const volume of p.volumes ?? []) args.push("--volume", volume);
   if (p.workdir) args.push("--workdir", p.workdir);
   args.push(p.image);
   if (p.cmd) args.push(...p.cmd);
