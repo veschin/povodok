@@ -172,8 +172,8 @@ describe("routing to owner tools", () => {
 		expect(out.isError).toBeUndefined();
 	});
 
-	test("free work still runs: a file search, a docker command eval-docker cannot express, a piped grep", async () => {
-		for (const command of ["grep -n foo file.ts", "docker inspect web", "cat list.txt | grep -r foo ."]) {
+	test("free work still runs: a file search, another container engine, a piped grep", async () => {
+		for (const command of ["grep -n foo file.ts", "podman ps", "cat list.txt | grep -r foo ."]) {
 			const { run, calls } = recording();
 			const out = await executeCommand({ command }, ctx, deps(run, { mounted: owners }));
 			expect(textOf(out)).not.toContain("REFUSED ROUTE");

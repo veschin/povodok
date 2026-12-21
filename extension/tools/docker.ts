@@ -1,6 +1,6 @@
 /** eval-docker: safe docker and compose operations with session ownership. */
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import * as d from "../../src/docker";
 import { dirSize, ensureSandbox } from "../../src/sandbox";
 import {
@@ -33,7 +33,17 @@ export interface Deps {
 
 type Args = Record<string, unknown>;
 
-const OPS = ["ps", "run", "exec", "logs", "wait", "port", "df", "cleanup", "stop", "rm", "prune", "compose-up", "compose-down"] as const;
+const OPS = ["ps", "run", "exec", "logs", "wait", "port", "df", "cleanup", "stop", "rm", "prune", "compose-up", "compose-down", "compose", "raw"] as const;
+
+/** Docker subcommands that belong to an operation above: op raw hands them back. */
+const OWNED: Record<string, string> = { ps: "ps", run: "run", exec: "exec", logs: "logs", stop: "stop", rm: "rm", df: "df", prune: "prune" };
+/** Docker options of a run that name the container or its limits: they belong to the keys of the operation. */
+const NAMING_FLAGS = ["--name", "--cpus", "--memory", "-m", "--pids-limit", "--log-driver", "--log-opt", "-d", "--detach", "--rm"];
+/** Fields of a container row the list can be narrowed to. */
+const PS_FIELDS = new Set(["names", "image", "status", "ports", "labels", "session", "user"]);
+/** A build or a pull can be long; a compose step less so. */
+const RAW_TIMEOUT_MS = 600_000;
+const COMPOSE_TIMEOUT_MS = 300_000;
 
 const HINT_PS = 'eval-docker {"op": "ps"}';
 
@@ -43,13 +53,13 @@ function short(value: string): string {
 }
 
 /** Runs one step: python3 and docker directly, anything else through docker. */
-async function runStep(doRun: Runner, op: d.DockerOp): Promise<{ result: RunResult; error?: string }> {
+async function runStep(doRun: Runner, op: d.DockerOp, options: { cwd?: string; timeoutMs?: number } = {}): Promise<{ result: RunResult; error?: string }> {
 	const head = op.args[0] ?? "";
 	try {
 		if (head === "python3" || head === "docker") {
-			return { result: await doRun(head, op.args.slice(1)) };
+			return { result: await doRun(head, op.args.slice(1), options) };
 		}
-		return { result: await doRun("docker", op.args) };
+		return { result: await doRun("docker", op.args, options) };
 	} catch (error) {
 		return { result: emptyRun(op), error: error instanceof Error ? error.message : String(error) };
 	}
@@ -73,7 +83,7 @@ function stringList(value: unknown): string[] | undefined {
 }
 
 /** Keys of the run arguments; any other key is a slip that would otherwise be dropped in silence. */
-const RUN_KEYS = ["name", "image", "cmd", "detach", "rm", "cpus", "memoryMb", "pids", "env", "ports", "volumes", "workdir"] as const;
+const RUN_KEYS = ["name", "image", "cmd", "detach", "rm", "cpus", "memoryMb", "pids", "env", "ports", "volumes", "workdir", "extra"] as const;
 
 function parseRunParams(a: Args): d.RunParams | string {
 	const name = str(a.name);
@@ -82,6 +92,10 @@ function parseRunParams(a: Args): d.RunParams | string {
 		return 'non-empty "name" and "image" are required';
 	}
 	// "command" is the name the model reaches for first; docker calls it "cmd".
+	// The flags that name the container or its limits stay with the keys of the operation, never with "extra".
+	if (Array.isArray(a.extra) && a.extra.some((flag) => NAMING_FLAGS.includes(str(flag)))) {
+		return `extra cannot carry ${NAMING_FLAGS.join(", ")}: name them with the keys of the operation`;
+	}
 	const unknown = Object.keys(a).filter((key) => key !== "command" && !(RUN_KEYS as readonly string[]).includes(key));
 	if (unknown.length > 0) {
 		return `unknown ${unknown.length === 1 ? "key" : "keys"} ${unknown.map((key) => `"${key}"`).join(", ")}; valid keys: ${RUN_KEYS.join(", ")}`;
@@ -109,6 +123,7 @@ function parseRunParams(a: Args): d.RunParams | string {
 		ports,
 		volumes: stringList(a.volumes),
 		workdir: a.workdir === undefined ? undefined : str(a.workdir),
+		extra: stringList(a.extra),
 	};
 }
 
@@ -214,6 +229,9 @@ async function dockerTool(params: Record<string, unknown>, ctx: ToolContext, doR
 					labels: labelPairs(lines[i]?.split("\t")[4] ?? ""),
 					user: row.session === sessionId ? false : row.user,
 				}));
+				// A list of chosen columns answers one container per line instead of one long JSON row.
+				const fields = (stringList(a.fields) ?? []).filter((field) => PS_FIELDS.has(field));
+				if (fields.length > 0) return text(`${rows.map((row) => fields.map((field) => String(row[field as keyof (typeof rows)[number]] ?? "")).join("\t")).join("\n")}\ntotal=${rows.length}`);
 				return text(`${JSON.stringify(rows)}\ntotal=${rows.length}`);
 			}
 			case "run": {
@@ -233,7 +251,7 @@ async function dockerTool(params: Record<string, unknown>, ctx: ToolContext, doR
 				if (container.length === 0 || cmd === undefined || cmd.length === 0) {
 					return refused("ARGS", '"container" and a non-empty "cmd" are required', 'eval-docker {"op": "exec", "args": {"container": "c", "cmd": ["ls"]}}');
 				}
-				const op = d.execIn({ container, cmd, user: a.user === undefined ? undefined : str(a.user) });
+				const op = d.execIn({ container, cmd, user: a.user === undefined ? undefined : str(a.user), extra: stringList(a.extra) });
 				const step = await runStep(docker, op);
 				if (step.error !== undefined || step.result.code !== 0) {
 					const why = (step.error ?? step.result.stderr.trim()) || step.result.stdout.trim() || `code=${step.result.code}`;
@@ -464,6 +482,48 @@ async function dockerTool(params: Record<string, unknown>, ctx: ToolContext, doR
 				}
 				return text(task.length > 0 ? `${op.note}\n${show(step.result)}` : show(step.result));
 			}
+			case "raw": {
+				// The arguments are the array under "args" itself; a model may also nest them under "args".
+				const args = stringList(Array.isArray(params.args) ? params.args : a.args);
+				if (args === undefined || args.length === 0) return refused("ARGS", "raw needs the docker arguments without the word docker", 'eval-docker {"op": "raw", "args": ["images"]}');
+				const words = args.filter((word) => !word.startsWith("-"));
+				const head = words[0] ?? "";
+				const group = head === "system" || head === "container" ? words[1] : undefined;
+				const op = OWNED[head] ?? (group === undefined ? undefined : OWNED[group]);
+				if (op !== undefined) return refused("ARGS", `${group !== undefined && OWNED[head] === undefined ? `${head} ${group}` : head} is the work of op ${op}`, `eval-docker {"op": "${op}"}`);
+				const task = str(params.task ?? a.task);
+				const deletes = d.DELETING.test(args.join(" "));
+				const call = `eval-docker -j '${JSON.stringify({ op: "raw", args, ...(deletes ? { task: task.length > 0 ? task : d.TASK_QUOTE } : {}) })}'`;
+				if (deletes && task.length === 0) return refused("POLICY", 'this docker call deletes or stops a resource; quote the owner task in "task"', call);
+				const step = await runStep(doRun, { tool: "docker", args, destructive: deletes }, { timeoutMs: RAW_TIMEOUT_MS });
+				if (step.error !== undefined || step.result.code !== 0) {
+					const why = (step.error ?? step.result.stderr.trim()) || step.result.stdout.trim() || `code=${step.result.code}`;
+					return refused("HOST", `the docker call failed: ${short(why)}`, call);
+				}
+				return text(`${task.length > 0 ? `at the owner's request: "${task}"\n` : ""}${show(step.result)}`);
+			}
+			case "compose": {
+				const cmd = stringList(a.cmd ?? a.args);
+				const dir = str(a.dir) || ctx.cwd;
+				// Compose options such as -p may come before the command.
+				const word = cmd?.find((token) => /^[a-z]+$/.test(token)) ?? "";
+				if (cmd === undefined || word.length === 0) return refused("ARGS", "a compose command is required: up, down, build, logs, ps", 'eval-docker {"op": "compose", "args": {"dir": "<project directory>", "cmd": ["up", "-d"]}}');
+				// A stack without a project name becomes a project of the session, so that the shutdown finds it.
+				const named = cmd.findIndex((token) => token === "-p" || token === "--project-name" || token.startsWith("--project-name="));
+				const given = named >= 0 ? (cmd[named]!.startsWith("--project-name=") ? cmd[named]!.slice(15) : cmd[named + 1] ?? "") : str(a.project);
+				const project = given.length > 0 ? given : d.projectName(sessionId, basename(dir));
+				const task = str(params.task ?? a.task);
+				const down = d.STACK_DOWN.test(word);
+				const call = `eval-docker -j '${JSON.stringify({ op: "compose", args: { dir, cmd, ...(task.length > 0 ? { task } : down ? { task: d.TASK_QUOTE } : {}) } })}'`;
+				const own = project.startsWith(`povodok-${sessionId.slice(0, 8)}-`);
+				if (down && !own && task.length === 0) return refused("POLICY", `compose project ${project} does not belong to this session`, call);
+				const step = await runStep(doRun, { tool: "compose", args: named >= 0 ? ["compose", ...cmd] : ["compose", "-p", project, ...cmd], destructive: down }, { cwd: dir, timeoutMs: COMPOSE_TIMEOUT_MS });
+				if (step.error !== undefined || step.result.code !== 0) {
+					const why = (step.error ?? step.result.stderr.trim()) || step.result.stdout.trim() || `code=${step.result.code}`;
+					return refused("HOST", `compose ${word} failed: ${short(why)}`, call);
+				}
+				return text(`${task.length > 0 && !own ? `at the owner's request: "${task}"\n` : ""}${show(step.result)}`);
+			}
 			default:
 				return refused(
 					"ARGS",
@@ -554,7 +614,7 @@ export function register(pi: Api, deps: Deps = {}): void {
 		name: "eval-docker",
 		label: "eval-docker",
 		description:
-			"Run docker and compose stacks safely with session ownership. List, run, exec, logs and df work freely; stop, rm, prune and compose-down act on session containers, and on any other container only with \"task\" quoting the owner's request that requires it. Example: eval-docker {\"op\": \"ps\"}. Example of a run: eval-docker {\"op\": \"run\", \"args\": {\"name\": \"demo\", \"image\": \"alpine\", \"cmd\": [\"ls\"], \"volumes\": [\"/host:/container\"]}}",
+			"Run every docker command with session ownership. ps, run, exec, logs and df work freely; stop, rm, prune and compose down act on session containers and stacks, and on any other only with \"task\" quoting the owner's request that requires it; a call that deletes a resource needs the same quote. A compose file goes through {\"op\": \"compose\", \"args\": {\"dir\": \"/project\", \"cmd\": [\"up\", \"-d\"]}}, any other command through {\"op\": \"raw\", \"args\": [\"images\"]}. Example of a run: eval-docker {\"op\": \"run\", \"args\": {\"name\": \"demo\", \"image\": \"alpine\", \"cmd\": [\"ls\"], \"volumes\": [\"/host:/container\"]}}",
 		parameters: pi.zod.object({
 			op: pi.zod.string(),
 			args: argsSchema,

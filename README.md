@@ -22,14 +22,14 @@ Site with every demo: <https://veschin.github.io/povodok/>.
 
 | Tool | What it does |
 |---|---|
-| `bash` (`eval-run`) | Any command no other tool owns, under a class and a limit: threads, CPU, memory, time. `docker`, `curl`, `wget`, `rg` and recursive `grep` are refused with the ready call of their tool. The output is cut to a window. |
+| `bash` (`eval-run`) | Any command no other tool owns, under a class and a limit: threads, CPU, memory, time. The work of the other tools is refused with their ready call: `docker`, `curl`, `wget`, `rg`, recursive `grep`, `nproc`, `free`, `uptime`, `mktemp`, graphical programs. The output is cut to a window. |
 | `eval-scout` | Profile, budget, presence, load and rival sessions in one JSON line. |
 | `eval-budget` | More threads, memory or GPU time only with a reason. |
 | `eval-sandbox` | A session directory in tmpfs, with spill to disk and cleanup. |
 | `eval-net` | A request with timeouts, retries, a trimmed body, `jq`, and a secret from `pass`. |
 | `eval-rg` | ripgrep with pages, file and time limits; `/` and the home directory are refused. |
 | `eval-code` | Map, outline, definition and callers without reading whole files. |
-| `eval-docker` | Containers labelled by session with CPU, memory and process limits; a foreign container needs a quote from the request. |
+| `eval-docker` | Every docker command. Containers labelled by session with CPU, memory and process limits; compose files become stacks of the session; a foreign container, a foreign stack or a deleted resource needs a quote from the request. |
 | `eval-headless` | A command on a private Xvfb display, never on your desktop. |
 | `eval-gui` | A command on the desktop, only while the window budget allows it. |
 | `eval-act` | `git-push`, `chezmoi-apply`, `pacman` and `rm` behind a preview and a confirmation. |

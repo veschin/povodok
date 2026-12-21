@@ -5,6 +5,13 @@ import { join } from "node:path";
 
 export const LABEL = "povodok.session";
 
+/** Words of a docker call that delete or stop a resource; such a call quotes the owner's request in "task". */
+export const DELETING = /(?:^|\s)(?:rm|rmi|prune|kill|restart|pause|unpause|leave|disconnect)(?:\s|$)/;
+/** Compose commands that stop or remove a stack. */
+export const STACK_DOWN = /^(?:down|rm|stop|kill|restart)$/;
+/** The quote a guarded call names as its ready form. */
+export const TASK_QUOTE = "<quote of the owner task that requires it>";
+
 export interface DockerOp {
   tool: "docker" | "compose";
   args: string[];
@@ -32,12 +39,16 @@ export interface RunParams {
   /** Host paths mounted into the container, as `host:container[:mode]`. */
   volumes?: string[];
   workdir?: string;
+  /** Docker options the operation does not translate; they go to docker before the image. */
+  extra?: string[];
 }
 
 export interface ExecParams {
   container: string;
   cmd: string[];
   user?: string;
+  /** Docker options the operation does not translate; they go to docker before the container. */
+  extra?: string[];
 }
 
 export interface LogsParams {
@@ -123,6 +134,7 @@ export function run(sessionId: string, p: RunParams): DockerOp {
   }
   for (const volume of p.volumes ?? []) args.push("--volume", volume);
   if (p.workdir) args.push("--workdir", p.workdir);
+  args.push(...(p.extra ?? []));
   args.push(p.image);
   if (p.cmd) args.push(...p.cmd);
   return {
@@ -137,6 +149,7 @@ export function run(sessionId: string, p: RunParams): DockerOp {
 export function execIn(p: ExecParams): DockerOp {
   const args: string[] = ["exec"];
   if (p.user) args.push("-u", p.user);
+  args.push(...(p.extra ?? []));
   args.push(p.container, ...p.cmd);
   return { tool: "docker", args, destructive: false };
 }

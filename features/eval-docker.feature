@@ -404,12 +404,57 @@ Feature: Docker with session ownership
       Then the result is a refusal 'REFUSED HOST: the stack was not stopped: <docker output>. Call: eval-docker {"op": "compose-down", ...}'
       # src: extension/tools/docker.ts:337-340
 
+  Rule: raw and compose make eval-docker the single docker entry
+
+    Scenario: op raw runs the docker arguments as they stand
+      Given a runner that answers with an image list
+      When the model calls eval-docker with {"op": "raw", "args": ["images"]}
+      Then docker is called with ["images"] and the answer shows the list with code=0
+      # src: extension/tools/docker.ts:482-500
+
+    Scenario: op ps answers with the columns the model asked for, one container per line
+      Given a runner that answers with a table of two containers
+      When the model calls eval-docker with {"op": "ps", "args": {"fields": ["names"]}}
+      Then the answer is "web", "api" and "total=2" on three lines
+      # src: extension/tools/docker.ts:232-235
+
+    Scenario: A lifecycle command handed to op raw comes back to its operation
+      Given a runner that records every call
+      When the model calls eval-docker with {"op": "raw", "args": ["system", "prune", "-af"]}
+      Then the result is a refusal 'REFUSED ARGS: system prune is the work of op prune. Call: eval-docker {"op": "prune"}' and docker is not called
+      # src: extension/tools/docker.ts:486-490
+
+    Scenario: A docker call that deletes or stops a resource needs the owner task
+      Given a runner that records every call
+      When the model calls eval-docker with {"op": "raw", "args": ["network", "rm", "sig-exp"]} without a task
+      Then the result is a refusal 'REFUSED POLICY: this docker call deletes or stops a resource; quote the owner task in "task". Call: eval-docker -j '{"op":"raw","args":["network","rm","sig-exp"],"task":"<quote of the owner task that requires it>"}'
+      And the same call with a task runs the arguments
+      # src: src/docker.ts:9-9
+
+    Scenario: A compose file without a project name becomes a stack of the session
+      Given a runner that records every call and the working directory /tmp/stack
+      When the model calls eval-docker with {"op": "compose", "args": {"dir": "/tmp/stack", "cmd": ["up", "-d"]}}
+      Then docker is called with ["compose", "-p", "<session prefix>-stack", "up", "-d"] in /tmp/stack
+      # src: extension/tools/docker.ts:502-521
+
+    Scenario: Compose down on a project outside the session needs the owner task
+      Given a runner that records every call
+      When the model calls eval-docker with {"op": "compose", "args": {"dir": "/tmp", "cmd": ["-p", "migration-cb", "down"]}}
+      Then the result is a refusal 'REFUSED POLICY: compose project migration-cb does not belong to this session. Call: eval-docker -j '{"op":"compose","args":{"dir":"/tmp","cmd":["-p","migration-cb","down"],"task":"<quote of the owner task that requires it>"}}'
+      # src: extension/tools/docker.ts:512-516
+
+    Scenario: run and exec carry extra flags to docker and refuse the flags that name the container
+      Given a runner that records every call
+      When the model calls eval-docker with {"op": "run", "args": {"name": "web", "image": "alpine", "extra": ["--name", "x"]}}
+      Then the result is a refusal 'REFUSED ARGS: extra cannot carry --name, --cpus, --memory, -m, --pids-limit, --log-driver, --log-opt, -d, --detach, --rm: name them with the keys of the operation. Call: eval-docker {"op": "run", "args": {"name": "demo", "image": "alpine"}}'
+      # src: extension/tools/docker.ts:93-96
+
   Rule: dispatch and infrastructure errors
 
     Scenario: Unknown operation is refused with the list of valid operations
       Given the docker daemon is reachable
       When the model calls eval-docker with {"op": "restart"}
-      Then the result is a refusal 'REFUSED ARGS: unknown operation "restart"; valid: ps, run, exec, logs, wait, port, cleanup, stop, rm, prune, compose-up, compose-down. Call: eval-docker {"op": "ps"}' naming "ps, run, exec, logs, wait, port, cleanup, stop, rm, prune, compose-up, compose-down"
+      Then the result is a refusal 'REFUSED ARGS: unknown operation "restart"; valid: ps, run, exec, logs, wait, port, cleanup, stop, rm, prune, compose-up, compose-down, compose, raw. Call: eval-docker {"op": "ps"}' naming "ps, run, exec, logs, wait, port, cleanup, stop, rm, prune, compose-up, compose-down"
       # src: extension/tools/docker.ts:343-348
 
     Scenario: An unexpected error is reported as an interrupted operation

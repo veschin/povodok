@@ -690,7 +690,7 @@ export function register(pi: Api, deps: RunDeps = {}): void {
 		label: "eval-run",
 		strict: true,
 		description:
-			'Run one shell command under host limits, for work no eval-* tool owns: docker, curl, wget, rg and recursive grep are refused here with the ready call of their tool. Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}',
+			'Run one shell command under host limits, for work no eval-* tool owns. Refused here with the ready call of their tool: docker, curl, wget, rg, recursive grep, nproc, free, uptime, mktemp and graphical programs. Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}',
 		parameters: pi.zod.object({
 			command: pi.zod.string().describe("One shell command line. Absolute paths only. Omit it when job is given.").optional(),
 			timeout_s: pi.zod.number().int().min(1).max(3600).optional(),

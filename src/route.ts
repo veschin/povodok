@@ -7,9 +7,11 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { splitSegments } from "./defaults";
+import { DELETING, TASK_QUOTE } from "./docker";
+import { isGuiCommand } from "./policy";
 
 export interface Route {
-	tool: "eval-docker" | "eval-net" | "eval-rg";
+	tool: "eval-docker" | "eval-net" | "eval-rg" | "eval-scout" | "eval-sandbox" | "eval-headless";
 	reason: string;
 	call: string;
 }
@@ -34,8 +36,15 @@ const drop = (): Opt => ({ kind: "drop" });
 const flag = (key: string): Opt => ({ kind: "bool", key });
 const value = (key: string, parse?: (raw: string) => unknown, list = false): Opt => ({ kind: "value", key, parse, list });
 
-/** Reads the options at the start of `args` into `out`: long `--name=value`, short bundles like `-it`. Returns the index of the first positional, or null for an option outside `table` or a value it cannot parse. */
-function readOptions(args: string[], table: Record<string, Opt>, out: Record<string, unknown>): number | null {
+/** Options of docker that stand alone; every other unknown option takes the word after it as its value. */
+const SWITCHES: Record<string, true> = { "--init": true, "--privileged": true, "--read-only": true, "--no-healthcheck": true, "--oom-kill-disable": true, "--sig-proxy": true, "-P": true, "--help": true };
+
+/**
+ * Reads the options at the start of `args` into `out`: long `--name=value`, short bundles like `-it`.
+ * Returns the index of the first positional, or null for an option outside `table` or a value it cannot parse.
+ * An option outside `table` goes to `extra` with its value when `extra` is given.
+ */
+function readOptions(args: string[], table: Record<string, Opt>, out: Record<string, unknown>, extra?: string[]): number | null {
 	const store = (opt: Opt, parsed: unknown): void => {
 		if (opt.list) {
 			const list = out[opt.key ?? ""];
@@ -64,7 +73,11 @@ function readOptions(args: string[], table: Record<string, Opt>, out: Record<str
 		const eq = token.indexOf("=");
 		if (token.startsWith("--") && eq > 2) {
 			const opt = table[token.slice(0, eq)];
-			if (opt?.kind !== "value") return null;
+			if (opt?.kind !== "value") {
+				if (extra === undefined) return null;
+				extra.push(token);
+				continue;
+			}
 			const parsed = opt.parse ? opt.parse(token.slice(eq + 1)) : token.slice(eq + 1);
 			if (parsed === undefined) return null;
 			store(opt, parsed);
@@ -78,7 +91,15 @@ function readOptions(args: string[], table: Record<string, Opt>, out: Record<str
 			}
 			continue;
 		}
-		return null;
+		if (extra === undefined) return null;
+		// The option stays as written; a value follows it unless the option stands alone.
+		extra.push(token);
+		const next = args[i];
+		if (!token.includes("=") && SWITCHES[token] === undefined && next !== undefined && !next.startsWith("-")) {
+			extra.push(next);
+			i += 1;
+		}
+		continue;
 	}
 	return i;
 }
@@ -127,6 +148,10 @@ const route = (tool: Route["tool"], reason: string, params: Record<string, unkno
 };
 
 const DOCKER = "docker belongs to eval-docker; the command was not run";
+const DOCKER_MANY = "docker belongs to eval-docker; one container per call; the command was not run";
+const SCOUT = "the host is inspected by eval-scout; the command was not run";
+const SANDBOX = "temporary files live in the workspace of eval-sandbox; the command was not run";
+const HEADLESS = "graphical programs run through eval-headless; the command was not run";
 const NET = "network requests belong to eval-net; the command was not run";
 const SEARCH = "search belongs to eval-rg; the command was not run";
 
@@ -154,7 +179,7 @@ const RUN: Record<string, Opt> = {
 	"-it": drop(),
 };
 const EXEC: Record<string, Opt> = { "-i": drop(), "--interactive": drop(), "-t": drop(), "--tty": drop(), "-it": drop(), "-u": value("user"), "--user": value("user") };
-const LOGS: Record<string, Opt> = { "--tail": value("tail", intOf), "-n": value("tail", intOf), "--since": value("since") };
+const LOGS: Record<string, Opt> = { "--tail": value("tail", intOf), "-n": value("tail", intOf), "--since": value("since"), "--until": value("until"), "-f": drop(), "--follow": drop(), "--timestamps": drop(), "--details": drop() };
 const STOP: Record<string, Opt> = { "-t": value("timeoutSec", intOf), "--time": value("timeoutSec", intOf), "--timeout": value("timeoutSec", intOf) };
 const RM: Record<string, Opt> = { "-f": flag("force"), "--force": flag("force"), "-v": flag("volumes"), "--volumes": flag("volumes") };
 /** `docker ps` answers with every column of every container whatever these ask for; a filter is left to the model. */
@@ -172,34 +197,52 @@ const PS_FLAGS: Record<string, Opt> = {
 	"--last": value("last"),
 };
 const PRUNE_FLAGS: Record<string, Opt> = { "-f": drop(), "--force": drop(), "-a": drop(), "--all": drop(), "--volumes": drop() };
+/** Columns of a `docker ps --format` template and the fields of the list the tool answers with. */
+const PS_COLUMNS: Record<string, string> = { Names: "names", Image: "image", Status: "status", Ports: "ports", Labels: "labels" };
 
-/** The commands of one container: options, then exactly one name; the name lands first in `args`. */
+/** Every docker command the operations do not translate: op raw carries the arguments as they stand. */
+function rawRoute(args: string[]): Route | null {
+	const deletes = DELETING.test(args.join(" "));
+	return route("eval-docker", deletes ? `${DOCKER}; a call that deletes or stops a resource quotes the owner task` : DOCKER, { op: "raw", args, ...(deletes ? { task: TASK_QUOTE } : {}) });
+}
+
+/** The commands of one container: options, then the first name; more names ask for one call each. */
 function namedCall(sub: string, rest: string[], table: Record<string, Opt>, order: string[]): Route | null {
 	const out: Record<string, unknown> = {};
 	const at = readOptions(rest, table, out);
-	return at === null || at !== rest.length - 1 ? null : route("eval-docker", DOCKER, { op: sub, args: { container: rest[at], ...pick(out, order) } });
+	if (at === null || at >= rest.length) return null;
+	return route("eval-docker", at < rest.length - 1 ? DOCKER_MANY : DOCKER, { op: sub, args: { container: rest[at], ...pick(out, order) } });
 }
 
-function dockerRoute(args: string[]): Route | null {
+function dockerRoute(args: string[], dir: string): Route | null {
 	const sub = args[0];
 	const rest = args.slice(1);
-	// `docker ps` answers with every column of every container, whatever these flags ask for.
-	if (sub === "ps") return readOptions(rest, PS_FLAGS, {}) === rest.length ? route("eval-docker", DOCKER, { op: "ps" }) : null;
+	// A compose file is a stack of the session; eval-docker names the project and guards the stop.
+	if (sub === "compose") return route("eval-docker", DOCKER, { op: "compose", args: { dir, cmd: rest } });
+	// `docker ps` answers with the columns its format asks for, or with every column.
+	if (sub === "ps") {
+		const out: Record<string, unknown> = {};
+		if (readOptions(rest, PS_FLAGS, out) !== rest.length) return rawRoute([sub, ...rest]);
+		const fields = [...new Set([...String(out.format ?? "").matchAll(/\{\{\.(\w+)\}\}/g)].flatMap((match) => PS_COLUMNS[match[1] ?? ""] ?? []))];
+		return route("eval-docker", DOCKER, fields.length > 0 ? { op: "ps", args: { fields } } : { op: "ps" });
+	}
 	if (sub === "system" && rest[0] === "df" && rest.length === 1) return route("eval-docker", DOCKER, { op: "df" });
 	// prune removes the stopped containers of the session; the rest needs the owner's task in the tool.
 	if ((sub === "system" || sub === "container") && rest[0] === "prune" && readOptions(rest.slice(1), PRUNE_FLAGS, {}) === rest.length - 1) return route("eval-docker", DOCKER, { op: "prune" });
 	if (sub === "exec") {
 		const out: Record<string, unknown> = {};
-		const at = readOptions(rest, EXEC, out);
-		return at === null || at >= rest.length - 1 ? null : route("eval-docker", DOCKER, { op: "exec", args: { container: rest[at], cmd: rest.slice(at + 1), ...pick(out, ["user"]) } });
+		const extra: string[] = [];
+		const at = readOptions(rest, EXEC, out, extra);
+		return at === null || at >= rest.length - 1 ? rawRoute([sub, ...rest]) : route("eval-docker", DOCKER, { op: "exec", args: { container: rest[at], cmd: rest.slice(at + 1), ...pick({ ...out, extra: extra.length > 0 ? extra : undefined }, ["user", "extra"]) } });
 	}
-	if (sub === "logs") return namedCall("logs", rest, LOGS, ["tail", "since"]);
-	if (sub === "stop") return namedCall("stop", rest, STOP, ["timeoutSec"]);
-	if (sub === "rm") return namedCall("rm", rest, RM, ["force", "volumes"]);
-	if (sub !== "run") return null;
+	if (sub === "logs") return namedCall("logs", rest, LOGS, ["tail", "since"]) ?? rawRoute([sub, ...rest]);
+	if (sub === "stop") return namedCall("stop", rest, STOP, ["timeoutSec"]) ?? rawRoute([sub, ...rest]);
+	if (sub === "rm") return namedCall("rm", rest, RM, ["force", "volumes"]) ?? rawRoute([sub, ...rest]);
+	if (sub !== "run") return rawRoute([sub, ...rest]);
 	const out: Record<string, unknown> = {};
-	const at = readOptions(rest, RUN, out);
-	if (at === null || at >= rest.length) return null;
+	const extra: string[] = [];
+	const at = readOptions(rest, RUN, out, extra);
+	if (at === null || at >= rest.length) return rawRoute([sub, ...rest]);
 	const image = rest[at]!;
 	// An unnamed container gets the name of its image, so that the session can find and remove it.
 	const name = typeof out.name === "string" ? out.name : image.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
@@ -207,7 +250,7 @@ function dockerRoute(args: string[]): Route | null {
 	const cmd = rest.slice(at + 1);
 	return route("eval-docker", DOCKER, {
 		op: "run",
-		args: { name, image, ...(cmd.length > 0 ? { cmd } : {}), ...pick({ ...out, env }, ["detach", "rm", "cpus", "memoryMb", "pids", "env", "ports", "volumes", "workdir"]) },
+		args: { name, image, ...(cmd.length > 0 ? { cmd } : {}), ...pick({ ...out, env, extra: extra.length > 0 ? extra : undefined }, ["detach", "rm", "cpus", "memoryMb", "pids", "env", "ports", "volumes", "workdir", "extra"]) },
 	});
 }
 
@@ -406,9 +449,26 @@ const NOISE_REDIRECT = /\d?>&\d|&?>>\s*\/dev\/null|\d?>\s*\/dev\/null/g;
  * The owner tool of the first command of `command` that belongs to one, with the call that replaces it;
  * null when every command is free work for eval-run. `cwd` is the working directory of the call.
  */
+/** Commands that ask what the host has; the answer of eval-scout covers cores, memory and load. */
+const HOST: Record<string, true> = { nproc: true, free: true, uptime: true, lscpu: true };
+/** A redirection: the operator and its target leave the command, the tool answers with its own output. */
+const REDIRECTION = /^(?:\d*|&)(?:>>|>|<)$/;
+/** Hides the brackets of a substitution from the segment splitter, so that `$(...)` and `${...}` stay inside one word. */
+function protect(line: string): string {
+	let kept = line;
+	for (let round = 0; round < 3; round += 1) {
+		const next = kept.replace(/\$\(([^()]*)\)/g, (_match, inner: string) => `$\u0001${inner.replaceAll(" ", "\u0005")}\u0002`).replace(/\$\{([^{}]*)\}/g, (_match, inner: string) => `$\u0003${inner.replaceAll(" ", "\u0005")}\u0004`);
+		if (next === kept) break;
+		kept = next;
+	}
+	return kept;
+}
+const restore = (token: string): string => token.replaceAll("\u0001", "(").replaceAll("\u0002", ")").replaceAll("\u0003", "{").replaceAll("\u0004", "}").replaceAll("\u0005", " ");
+
 export function routeOf(command: string, cwd: string, sessionId = "nosession"): Route | null {
-	const line = command.replace(NOISE_REDIRECT, " ");
-	if (expands(line)) return null;
+	const line = protect(command.replace(NOISE_REDIRECT, " "));
+	// A line the shell would rewrite stays free work; docker work on it is routed with the words as they stand.
+	const rewritten = expands(line);
 	let dir: string | null = cwd;
 	let at = 0;
 	for (const text of splitSegments(line)) {
@@ -416,7 +476,7 @@ export function routeOf(command: string, cwd: string, sessionId = "nosession"): 
 		// A pipe feeds the standard input of this segment: its result depends on what flows in.
 		const piped = line.slice(at, start).replace(/\|\|/g, "").includes("|");
 		at = start + text.length;
-		const tokens = effective(tokenizeLine(text));
+		const tokens = effective(tokenizeLine(text)).map(restore);
 		if (tokens.length === 0 || piped || dir === null) continue;
 		if (tokens[0] === "cd") {
 			dir = tokens.length === 2 && tokens[1] !== "-" ? resolve(dir, tokens[1] === "~" || tokens[1]!.startsWith("~/") ? `${homedir()}${tokens[1]!.slice(1)}` : tokens[1]!) : null;
@@ -428,7 +488,17 @@ export function routeOf(command: string, cwd: string, sessionId = "nosession"): 
 			const flag = rest.findIndex((token) => /^-[A-Za-z]*c[A-Za-z]*$/.test(token));
 			return flag < 0 ? null : routeOf(rest[flag + 1] ?? "", dir, sessionId);
 		}
-		const found = head === "docker" ? dockerRoute(rest) : head === "curl" ? curlRoute(rest) : head === "wget" ? wgetRoute(rest) : head === "rg" || head === "grep" || head === "ag" ? searchRoute(head, rest, dir) : null;
+		if (head === "docker" || head === "docker-compose") {
+			const words = rest.filter((token, i) => !REDIRECTION.test(token) && !REDIRECTION.test(rest[i - 1] ?? ""));
+			const found = head === "docker-compose" ? route("eval-docker", DOCKER, { op: "compose", args: { dir, cmd: words } }) : dockerRoute(words, dir);
+			if (found !== null) return found;
+			continue;
+		}
+		if (rewritten) continue;
+		if (HOST[head] === true) return route("eval-scout", SCOUT, {});
+		if (head === "mktemp") return route("eval-sandbox", SANDBOX, {});
+		if (isGuiCommand(text)) return route("eval-headless", HEADLESS, { command: text });
+		const found = head === "curl" ? curlRoute(rest) : head === "wget" ? wgetRoute(rest) : head === "rg" || head === "grep" || head === "ag" ? searchRoute(head, rest, dir) : null;
 		if (found !== null) return found;
 	}
 	return null;

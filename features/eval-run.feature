@@ -585,26 +585,51 @@ Feature: Command tool
       Given the owner tools eval-docker, eval-net and eval-rg are mounted
       When executeCommand runs with "sudo docker ps", "env X=1 docker ps", "sh -c 'docker ps'", "docker ps | grep web", "echo ok && docker ps"
       Then every answer is REFUSED ROUTE naming eval-docker
-      # src: src/route.ts:409-435
+      # src: src/route.ts:468-505
 
     Scenario: docker run carries the options eval-docker knows and names an unnamed container
       Given the owner tool eval-docker is mounted
       When the router reads "docker run --rm -v /tmp/work:/src -w /src -e A=1 alpine:3.20 sh -c 'cat /src/a'"
       Then the ready call is eval-docker with op run, the volumes, the workdir, the environment and the command
       And the same arguments sent to eval-docker reach docker with the mount and the command
-      # src: src/route.ts:183-212
+      # src: src/route.ts:217-255
 
     Scenario: curl, wget, rg, recursive grep and ag are refused with the call of eval-net or eval-rg
       Given the owner tools eval-net and eval-rg are mounted and the working directory is /tmp/work
       When the router reads "curl -s https://example.com", "wget -qO- https://example.com", "rg tariff .", "grep -rn tariff .", "ag tariff ."
       Then the ready calls go to eval-net, eval-net, eval-rg, eval-rg and eval-rg with an absolute root
-      # src: src/route.ts:246-272
+      # src: src/route.ts:289-313
 
-    Scenario: a command the owner cannot express and a segment fed by a pipe stay in the command tool
+    Scenario: every other docker command goes to op raw, a compose file to op compose
+      Given the owner tool eval-docker is mounted
+      When the router reads "docker build -t x .", "docker network rm sig-exp", "docker cp web:/etc/hosts /tmp/hosts", "docker compose up -d"
+      Then the ready calls are op raw with the arguments as they stand, op raw with the quote of the owner task, op raw, and op compose with the directory and the command
+      # src: src/route.ts:202-255
+
+    Scenario: docker run and exec keep the flags the operations do not translate in extra
+      Given the owner tool eval-docker is mounted
+      When the router reads "docker run --network host --label a=b alpine" and "docker exec -e A=1 web sh"
+      Then the ready calls carry extra ["--network", "host", "--label", "a=b"] before the image and extra ["-e", "A=1"] before the container
+      # src: src/route.ts:47-105
+
+    Scenario: a line with a variable, a substitution or a redirection is docker work as well
+      Given the owner tool eval-docker is mounted
+      When the router reads "docker inspect -f '{{.Name}}' $(docker network ls -q) 2>/dev/null | grep x" and "docker logs $c > out.log"
+      Then the ready calls are op raw with the words as they stand and op logs with the container named by the variable
+      And a search or a request on such a line stays in the command tool
+      # src: src/route.ts:457-505
+
+    Scenario: host inspection, a temporary directory and a graphical program go to their tool
+      Given the owner tools eval-scout, eval-sandbox and eval-headless are mounted
+      When the router reads "nproc", "free -h", "mktemp -d" and "xterm"
+      Then the ready calls are eval-scout with no arguments, eval-sandbox with no arguments and eval-headless with the command
+      # src: src/route.ts:468-505
+
+    Scenario: another container engine and a segment fed by a pipe stay in the command tool
       Given the owner tools eval-docker, eval-net and eval-rg are mounted
-      When the router reads "docker run --network host alpine", "docker compose up -d", "curl -o page.html https://example.com", "grep -n foo file.ts", "ls | rg foo"
+      When the router reads "podman ps", "curl -o page.html https://example.com", "grep -n foo file.ts", "ls | rg foo"
       Then the router answers null for every line and the command runs in the command tool
-      # src: src/route.ts:38-84
+      # src: src/route.ts:289-401
 
     Scenario: the inventory names the command tool as the tool for work no other tool owns
       Given a system prompt with the inventory heading

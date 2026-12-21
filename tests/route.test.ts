@@ -19,7 +19,10 @@ describe("docker", () => {
 	test("every docker command eval-docker owns is refused with its call", () => {
 		expect(call("docker ps")).toBe(`eval-docker -j '{"op":"ps"}'`);
 		expect(call("docker ps -a --no-trunc")).toBe(`eval-docker -j '{"op":"ps"}'`);
-		expect(call("docker ps -a --format '{{.Names}}' --filter name=web -n 3")).toBe(`eval-docker -j '{"op":"ps"}'`);
+		expect(call("docker ps --filter name=web -n 3")).toBe(`eval-docker -j '{"op":"ps"}'`);
+		expect(call("docker ps -a --format '{{.Names}}' --filter name=web -n 3")).toBe(`eval-docker -j '{"op":"ps","args":{"fields":["names"]}}'`);
+		expect(call("docker ps -a --format '{{.Names}} {{.Status}} {{.Names}}'")).toBe(`eval-docker -j '{"op":"ps","args":{"fields":["names","status"]}}'`);
+		expect(call("docker ps --format 'table {{.Names}}\t{{.Ports}}'")).toBe(`eval-docker -j '{"op":"ps","args":{"fields":["names","ports"]}}'`);
 		expect(call("docker system df")).toBe(`eval-docker -j '{"op":"df"}'`);
 		expect(call("docker system prune -af")).toBe(`eval-docker -j '{"op":"prune"}'`);
 		expect(call("docker exec -it web sh")).toBe(`eval-docker -j '{"op":"exec","args":{"container":"web","cmd":["sh"]}}'`);
@@ -36,22 +39,52 @@ describe("docker", () => {
 		expect(call("docker run -d --name web -p 127.0.0.1:8080:80/tcp nginx")).toBe(`eval-docker -j '{"op":"run","args":{"name":"web","image":"nginx","detach":true,"ports":[{"host":8080,"container":80}]}}'`);
 	});
 
-	test("a docker command eval-docker cannot express stays in eval-run", () => {
-		for (const command of [
-			"docker run --network host alpine",
-			"docker run -u root alpine",
-			"docker compose up -d",
-			"docker build -t x .",
-			"docker logs -f web",
-			"docker exec web",
-			"docker run -p 8080-8090:80 alpine",
-			"docker run -p 0.0.0.0:8080:80 alpine",
-			"docker run -e MISSING alpine",
-			"podman ps",
-			"docker ps > out.txt",
-		]) {
-			expect(call(command)).toBeNull();
-		}
+	test("docker run keeps the flags eval-docker does not translate in extra, before the image", () => {
+		expect(call("docker run -d --name web --network host --label a=b -u root nginx")).toBe(
+			`eval-docker -j '{"op":"run","args":{"name":"web","image":"nginx","detach":true,"extra":["--network","host","--label","a=b","-u","root"]}}'`,
+		);
+		expect(call("docker run --init --read-only alpine")).toBe(`eval-docker -j '{"op":"run","args":{"name":"alpine","image":"alpine","extra":["--init","--read-only"]}}'`);
+		expect(call("docker exec -e A=1 -w /tmp web sh -c 'echo $A'")).toBe(`eval-docker -j '{"op":"exec","args":{"container":"web","cmd":["sh","-c","echo $A"],"extra":["-e","A=1","-w","/tmp"]}}'`);
+	});
+
+	test("compose goes to op compose with its directory and its arguments", () => {
+		expect(call("docker compose -f stack.yml up -d")).toBe(`eval-docker -j '{"op":"compose","args":{"dir":"/tmp/work","cmd":["-f","stack.yml","up","-d"]}}'`);
+		expect(call("cd /tmp/x && docker compose -p migration-cb up -d postgres 2>&1 | tail -1")).toBe(`eval-docker -j '{"op":"compose","args":{"dir":"/tmp/x","cmd":["-p","migration-cb","up","-d","postgres"]}}'`);
+		expect(call("docker-compose down")).toBe(`eval-docker -j '{"op":"compose","args":{"dir":"/tmp/work","cmd":["down"]}}'`);
+	});
+
+	test("every other docker command goes to op raw as it stands", () => {
+		expect(call("docker build -t x .")).toBe(`eval-docker -j '{"op":"raw","args":["build","-t","x","."]}'`);
+		expect(call("docker cp web:/etc/hosts /tmp/hosts")).toBe(`eval-docker -j '{"op":"raw","args":["cp","web:/etc/hosts","/tmp/hosts"]}'`);
+		expect(call("docker start web")).toBe(`eval-docker -j '{"op":"raw","args":["start","web"]}'`);
+		expect(call("docker stats --no-stream")).toBe(`eval-docker -j '{"op":"raw","args":["stats","--no-stream"]}'`);
+		expect(call("docker --context remote images")).toBe(`eval-docker -j '{"op":"raw","args":["--context","remote","images"]}'`);
+		expect(call("docker logs -f web")).toBe(`eval-docker -j '{"op":"logs","args":{"container":"web"}}'`);
+		expect(call("docker exec web")).toBe(`eval-docker -j '{"op":"raw","args":["exec","web"]}'`);
+	});
+
+	test("a docker call that deletes or stops a resource carries the quote of the owner task", () => {
+		const quote = ',"task":"<quote of the owner task that requires it>"}\'';
+		expect(call("docker network rm sig-exp")).toBe(`eval-docker -j '{"op":"raw","args":["network","rm","sig-exp"]${quote}`);
+		expect(call("docker rmi old-image")).toBe(`eval-docker -j '{"op":"raw","args":["rmi","old-image"]${quote}`);
+		expect(call("docker restart web")).toBe(`eval-docker -j '{"op":"raw","args":["restart","web"]${quote}`);
+	});
+
+	test("a line with a variable, a substitution or a redirection is docker work as well: the call carries the words as they stand", () => {
+		expect(call("docker inspect -f '{{.Name}}' $(docker network ls -q) 2>/dev/null | grep -E 'sig|migration'")).toBe(`eval-docker -j '{"op":"raw","args":["inspect","-f","{{.Name}}","$(docker network ls -q)"]}'`);
+		expect(call("docker logs $c > out.log")).toBe(`eval-docker -j '{"op":"logs","args":{"container":"$c"}}'`);
+		expect(call('docker run --rm -v "$PWD:/src" alpine ls /src')).toBe(`eval-docker -j '{"op":"run","args":{"name":"alpine","image":"alpine","cmd":["ls","/src"],"rm":true,"volumes":["$PWD:/src"]}}'`);
+		expect(call("docker ps > out.txt")).toBe(`eval-docker -j '{"op":"ps"}'`);
+	});
+
+	test("several containers in one rm call name the first; the reason asks for one call each", () => {
+		const route = routeOf("docker rm -f sig-exp-pg sig-exp-minio", cwd, SESSION);
+		expect(route?.call).toBe(`eval-docker -j '{"op":"rm","args":{"container":"sig-exp-pg","force":true}}'`);
+		expect(route?.reason).toBe("docker belongs to eval-docker; one container per call; the command was not run");
+	});
+
+	test("another container engine stays in eval-run: eval-docker drives docker", () => {
+		for (const command of ["podman ps", "nerdctl images", "kubectl get pods"]) expect(call(command)).toBeNull();
 	});
 });
 
@@ -141,10 +174,18 @@ describe("line shapes", () => {
 		}
 	});
 
-	test("a line the shell would rewrite stays in eval-run", () => {
-		for (const command of ["docker run --name $N alpine", "docker ps > out.txt", "rg foo {a,b}", "curl -s \"$(cat url)\""]) {
+	test("a search or a request the shell would rewrite stays in eval-run", () => {
+		for (const command of ["rg foo {a,b}", "curl -s \"$(cat url)\"", "rg foo $HOME"]) {
 			expect(call(command)).toBeNull();
 		}
+	});
+
+	test("host inspection, a temporary directory and a graphical program go to their tool", () => {
+		for (const command of ["nproc", "free -h", "uptime", "lscpu"]) expect(call(command)).toBe(`eval-scout -j '{}'`);
+		expect(call("mktemp -d")).toBe(`eval-sandbox -j '{}'`);
+		expect(call("xterm")).toBe(`eval-headless -j '{"command":"xterm"}'`);
+		expect(call("DISPLAY=:0 firefox")).toBe(`eval-headless -j '{"command":"DISPLAY=:0 firefox"}'`);
+		expect(routeOf("nproc", cwd, SESSION)?.reason).toBe("the host is inspected by eval-scout; the command was not run");
 	});
 
 	test("every refusal names the owner tool and says that nothing ran", () => {

@@ -1,6 +1,6 @@
 {
   "name": "povodok",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A leash for coding agents in omp: twelve tools with limits and refusals that name the allowed call.",
   "license": "MIT",
   "private": true,
