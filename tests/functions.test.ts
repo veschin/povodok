@@ -149,7 +149,10 @@ describe("session in the functions variant", () => {
 	test("the inventory drops the native shell and names the command tool by its role", () => {
 		process.env["POVODOK_TOOLS"] = "functions";
 		const [part] = ownInventory(["# Tool Inventory\nread, edit, bash, grep, eval-run, eval-docker\n\n# Next\n"]);
-		expect(part).toBe("# Tool Inventory\nread, edit, eval-run, eval-docker\neval-run: the shell command tool under host limits, for work no other eval-* tool owns.\n\n# Next\n");
+		expect(part).toBe(
+			"# Tool Inventory\nread, edit, eval-run, eval-docker\n" +
+				"eval-run: the shell command tool under host limits, for work no other eval-* tool owns. Routes: docker -> eval-docker; curl, wget -> eval-net; rg, recursive grep -> eval-rg; nproc, free, uptime -> eval-scout; mktemp, temporary files -> eval-sandbox; graphical programs -> eval-headless or eval-gui.\n\n# Next\n",
+		);
 	});
 
 	test("an agent that asks for the host shell and search gets the tools that do their work", async () => {

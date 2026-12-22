@@ -35,7 +35,10 @@ export const commandTool = (): string => (variantOf() === "functions" ? "eval-ru
 export const COMMAND_TOOL_LINE =
 	"bash: the proxy command tool (label eval-run). JSON input; one command; limits per command. " +
 	"Every command goes through it; the work of the other eval-* tools is refused with their ready call; the tools are listed under Tool Commands.";
-const COMMAND_LINE_FUNCTIONS = "eval-run: the shell command tool under host limits, for work no other eval-* tool owns.";
+/** The routes, as one line of the inventory: the model reads them before a refusal teaches them. */
+const COMMAND_LINE_FUNCTIONS =
+	"eval-run: the shell command tool under host limits, for work no other eval-* tool owns. " +
+	"Routes: docker -> eval-docker; curl, wget -> eval-net; rg, recursive grep -> eval-rg; nproc, free, uptime -> eval-scout; mktemp, temporary files -> eval-sandbox; graphical programs -> eval-headless or eval-gui.";
 
 /** Host tools never active in a session: those the proxy replaces, and in the functions variant the native shell too. */
 const hiddenTools = (): Set<string> => (variantOf() === "functions" ? new Set([...HIDDEN_TOOLS, COMMAND_TOOL]) : HIDDEN_TOOLS);
