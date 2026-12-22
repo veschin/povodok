@@ -323,15 +323,16 @@ export function register(pi: Api, deps: Deps = {}): void {
 		description:
 			"Run a command in the session's private virtual Xvfb display, without touching the live desktop. Use it when a graphical program must run headless or the window budget is zero. Example: {\"command\": \"chromium --headless --dump-dom about:blank\"}.",
 		parameters: pi.zod.object({
-			command: pi.zod.string(),
-			timeout_s: pi.zod.number().optional(),
-			screenshot: pi.zod.boolean().optional(),
-			crop: pi.zod.object({ x: pi.zod.number(), y: pi.zod.number(), w: pi.zod.number(), h: pi.zod.number() }).optional(),
-			scale_w: pi.zod.number().optional(),
-			diff_shot: pi.zod.boolean().optional(),
+			command: pi.zod.string().describe("The program and its arguments, one line; it starts on the virtual display."),
+			timeout_s: pi.zod.number().optional().describe("Seconds before the program is stopped."),
+			screenshot: pi.zod.boolean().optional().describe("True to return a picture of the display at the end."),
+			crop: pi.zod.object({ x: pi.zod.number(), y: pi.zod.number(), w: pi.zod.number(), h: pi.zod.number() }).optional().describe("The rectangle of the picture to keep."),
+			scale_w: pi.zod.number().optional().describe("Width in pixels the picture is scaled to."),
+			diff_shot: pi.zod.boolean().optional().describe("True to return only the part of the picture that changed."),
 			observe: pi.zod
 				.object({ ocr: pi.zod.boolean().optional(), windows: pi.zod.boolean().optional(), wait_ms: pi.zod.number().optional() })
-				.optional(),
+				.optional()
+				.describe("What to report while the program runs: text read from the screen, the list of windows, and how long to wait."),
 		}),
 		execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
 			try {

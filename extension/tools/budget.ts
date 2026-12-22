@@ -38,10 +38,10 @@ export function register(pi: Api, deps: BudgetDeps = {}): void {
 		description:
 			"Request a larger resource budget with justification. Example: {}",
 		parameters: pi.zod.object({
-			threads: pi.zod.string().optional(),
-			ram_gb: pi.zod.string().optional(),
-			gpu: pi.zod.boolean().optional(),
-			reason: pi.zod.string(),
+			threads: pi.zod.string().optional().describe("Threads needed, a number as text, e.g. \"8\"."),
+			ram_gb: pi.zod.string().optional().describe("Memory needed in gigabytes as text, e.g. \"16\"."),
+			gpu: pi.zod.boolean().optional().describe("True when the work needs the video card."),
+			reason: pi.zod.string().describe("Why the defaults are too small, one sentence quoting the command that needs it."),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx: ToolContext) {
 			const reason = str(params.reason).trim();

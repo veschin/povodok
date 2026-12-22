@@ -37,12 +37,18 @@ const registered: Array<{
 		ctx: ToolContext,
 	) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
 }> = [];
+/** A schema that takes every method of the chain. */
+interface Link {
+	optional(): Link;
+	describe(): Link;
+}
+const link: Link = { optional: () => link, describe: () => link };
 const makeApi = () => ({
 	zod: {
 		object: (shape: Record<string, unknown>) => shape,
-		string: () => ({ optional: () => ({}) }),
-		number: () => ({ optional: () => ({}) }),
-		boolean: () => ({ optional: () => ({}) }),
+		string: () => link,
+		number: () => link,
+		boolean: () => link,
 	},
 	on: () => {},
 	registerTool: (tool: { name: string; execute: unknown }) => {

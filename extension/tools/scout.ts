@@ -21,11 +21,9 @@ export function register(pi: Api, deps: Deps = {}): void {
 		description:
 			"Inspect the host before acting: presence, budget, rivals. Example: {}",
 		parameters: pi.zod.object({
-		path: pi.zod.string().optional(),
-		/** Recompute the verdict even when the cached one is less than 5 s old. */
-		fresh: pi.zod.boolean().optional(),
-		/** Add presence and machine load to the report; the default report carries only what a decision needs. */
-		verbose: pi.zod.boolean().optional(),
+		path: pi.zod.string().optional().describe("Absolute path the verdict is about; the working directory by default."),
+		fresh: pi.zod.boolean().optional().describe("Recompute the verdict even when the cached one is less than 5 s old."),
+		verbose: pi.zod.boolean().optional().describe("Add presence and machine load to the report; the default report carries only what a decision needs."),
 	}),
 		execute: async (_toolCallId, params, _signal, _onUpdate, ctx: ToolContext) => {
 			const passed = str(params.path);

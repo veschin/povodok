@@ -29,6 +29,8 @@ export interface Deps {
 	sleep?: (ms: number) => Promise<void>;
 	/** Wall clock for wait deadlines; defaults to Date.now. */
 	now?: () => number;
+	/** Containers the owner's words covered in this session, by name: a later stop or removal needs no second quote. */
+	quoted?: Set<string>;
 }
 
 type Args = Record<string, unknown>;
@@ -149,6 +151,7 @@ async function targetOp(
 	params: d.TargetParams,
 	build: (p: d.TargetParams) => d.OwnedOp,
 	doRun: Runner,
+	quoted: Set<string>,
 ): Promise<ToolResult> {
 	const container = params.container;
 	const argsCall = `eval-docker {"op": "${opName}", "args": {"container": "${container}"}}`;
@@ -164,9 +167,11 @@ async function targetOp(
 	const label = verdict.result.stdout.trim();
 	if (verdict.result.code !== 0 && /no such (container|object)/i.test(verdict.result.stderr) && !container.startsWith(`${sessionId.slice(0, 8)}-`)) {
 		// Docker knows no container of the model's name: the one run started carries the session prefix.
-		return targetOp(sessionId, opName, { ...params, container: d.containerName(sessionId, container) }, build, doRun);
+		return targetOp(sessionId, opName, { ...params, container: d.containerName(sessionId, container) }, build, doRun, quoted);
 	}
-	if (verdict.result.code !== 0 || (label !== sessionId && task.length === 0)) {
+	// The owner's words quoted for a container earlier in the session cover its stop and its removal.
+	const covered = task.length === 0 && quoted.has(container);
+	if (verdict.result.code !== 0 || (label !== sessionId && task.length === 0 && !covered)) {
 		return refused(
 			"POLICY",
 			`container ${container} does not belong to this session`,
@@ -174,6 +179,7 @@ async function targetOp(
 		);
 	}
 	if (task.length > 0 && label !== sessionId) {
+		quoted.add(container);
 		built.action.note = `acting on ${container} (label: ${label.length > 0 ? label : "none"}) at the owner's request: "${task}"`;
 	}
 	const done = await runStep(doRun, built.action);
@@ -202,17 +208,38 @@ function ownNameRunner(run: Runner, sessionId: string, op: string, a: Args): Run
 	};
 }
 
+/**
+ * The arguments of the operation: under "args" or written next to "op". A model that sends them as
+ * one JSON text gets them parsed; an array stays under "args" of the record; a "task" written next
+ * to "op" counts for every operation.
+ */
+function argsOf(params: Record<string, unknown>): Args {
+	const raw = params.args ?? Object.fromEntries(Object.entries(params).filter(([key]) => key !== "op" && key !== "task"));
+	let value: unknown = raw;
+	if (typeof raw === "string") {
+		try {
+			value = JSON.parse(raw);
+		} catch {
+			value = { text: raw };
+		}
+	}
+	const record: Args = value !== null && typeof value === "object" && !Array.isArray(value) ? { ...(value as Args) } : { args: value };
+	return { ...record, ...(params.task !== undefined && record.task === undefined ? { task: params.task } : {}) };
+}
+
 async function dockerTool(params: Record<string, unknown>, ctx: ToolContext, doRun: Runner, deps: Deps = {}) {
 	const sessionId = sessionIdOf(ctx);
+	const quoted = deps.quoted ?? new Set<string>();
 	const sleepMs = deps.sleep ?? ((ms: number) => {
 		const { promise, resolve } = Promise.withResolvers<void>();
 		setTimeout(resolve, ms);
 		return promise;
 	});
 	const now = deps.now ?? Date.now;
-	const opName = str(params.op);
-	// Keys written next to "op" instead of under "args" are read as args: the model writes both shapes.
-	const a = (params.args ?? Object.fromEntries(Object.entries(params).filter(([key]) => key !== "op"))) as Args;
+	const a = argsOf(params);
+	// `ps` written as the words of op raw lists the same way as op ps.
+	const words = Array.isArray(params.args) ? params.args : Array.isArray(a.args) ? a.args : [];
+	const opName = str(params.op) === "raw" && words[0] === "ps" ? "ps" : str(params.op);
 	const docker = ownNameRunner(doRun, sessionId, opName, a);
 	try {
 		switch (opName) {
@@ -397,6 +424,7 @@ async function dockerTool(params: Record<string, unknown>, ctx: ToolContext, doR
 					},
 					(p) => d.stop(p),
 					docker,
+					quoted,
 				);
 			case "rm":
 				return await targetOp(
@@ -410,6 +438,7 @@ async function dockerTool(params: Record<string, unknown>, ctx: ToolContext, doR
 					},
 					(p) => d.remove(p),
 					docker,
+					quoted,
 				);
 			case "compose-up": {
 				const name = str(a.name);
@@ -600,25 +629,31 @@ async function shutdownSession(sessionId: string, run: Runner, reason: string): 
 /** Registers the eval-docker tool. */
 export function register(pi: Api, deps: Deps = {}): void {
 	const doRun: Runner = deps.run ?? hostRun;
+	// One set per session: the factory runs again for every session, so the words of one owner never leak into another.
+	const quoted = new Set<string>();
 	// The session id is only known at session_start; shutdown uses the last one seen.
 	let sessionId = "nosession";
 	pi.on("session_start", (_event, ctx) => {
 		sessionId = sessionIdOf(ctx);
 	});
 	pi.on("session_shutdown", (event) => shutdownSession(sessionId, doRun, event.reason));
-	// A record schema of the host coerces nested arrays and objects to strings; unknown keeps the arguments intact.
-	type SchemaRecord = ZodLike & { unknown(): Schema };
-	const full = pi.zod as unknown as SchemaRecord;
-	const argsSchema = typeof full.unknown === "function" ? full.unknown().optional() : pi.zod.string().optional();
+	// The arguments are typed as the union they are: a model that sees no type sends a JSON text instead.
+	const z = pi.zod;
+	const argsSchema = typeof z.record === "function" && typeof z.unknown === "function" ? z.union([z.array(z.string()), z.record(z.string(), z.unknown())]) : z.string();
 	pi.registerTool({
 		name: "eval-docker",
 		label: "eval-docker",
+		// The first and the last words of a description are what a long one keeps: the common calls open it, the guard closes it.
 		description:
-			"Run every docker command with session ownership. ps, run, exec, logs and df work freely; stop, rm, prune and compose down act on session containers and stacks, and on any other only with \"task\" quoting the owner's request that requires it; a call that deletes a resource needs the same quote. A compose file goes through {\"op\": \"compose\", \"args\": {\"dir\": \"/project\", \"cmd\": [\"up\", \"-d\"]}}, any other command through {\"op\": \"raw\", \"args\": [\"images\"]}. Example of a run: eval-docker {\"op\": \"run\", \"args\": {\"name\": \"demo\", \"image\": \"alpine\", \"cmd\": [\"ls\"], \"volumes\": [\"/host:/container\"]}}",
+			'One call for every docker command: {"op":"ps"} lists; {"op":"run","args":{"name":"demo","image":"alpine","cmd":["ls"]}} starts; exec runs a command inside; logs reads; stop and rm end a container; raw carries the other commands; compose works on a stack. ' +
+			'Stopping or removing what lies outside this session needs "task": the words of the owner that require it.',
 		parameters: pi.zod.object({
-			op: pi.zod.string(),
-			args: argsSchema,
+			op: pi.zod.enum([...OPS]).describe("The operation: ps, run, exec, logs, wait, stop, rm, raw, compose, compose-up, compose-down, port, df, prune, cleanup."),
+			args: argsSchema.describe(
+				'run: {"name","image","cmd"?:["sh","-c","…"],"ports"?:["8080:80"],"volumes"?:["/host:/container"],"env"?:["K=V"]}; exec: {"container","cmd":["ls"]}; logs, stop, rm, wait: {"container"}; raw: the words after docker, e.g. ["network","ls"]; compose: {"dir":"/project","cmd":["up","-d"]}.',
+			),
+			task: pi.zod.string().optional().describe("The words of the owner that require a stop or a removal outside this session."),
 		}),
-		execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => dockerTool(params, ctx, doRun, deps),
+		execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => dockerTool(params, ctx, doRun, { ...deps, quoted }),
 	});
 }

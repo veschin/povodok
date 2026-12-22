@@ -625,10 +625,10 @@ Feature: Command tool
       Then the ready calls are eval-scout with no arguments, eval-sandbox with no arguments and eval-headless with the command
       # src: src/route.ts:468-505
 
-    Scenario: another container engine and a segment fed by a pipe stay in the command tool
+    Scenario: another container engine, a search and a request fed by a pipe stay in the command tool
       Given the owner tools eval-docker, eval-net and eval-rg are mounted
-      When the router reads "podman ps", "curl -o page.html https://example.com", "grep -n foo file.ts", "ls | rg foo"
-      Then the router answers null for every line and the command runs in the command tool
+      When the router reads "podman ps", "curl -o page.html https://example.com", "grep -n foo file.ts", "ls | rg foo", "cat names.txt | xargs docker rm", "if docker ps; then echo ok; fi"
+      Then the router answers null for the first four lines, and REFUSED ROUTE naming eval-docker for the last two
       # src: src/route.ts:289-401
 
     Scenario: the inventory names the command tool as the tool for work no other tool owns

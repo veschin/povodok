@@ -2,9 +2,8 @@
  * eval-tools entry: the command tool, the session policy and every eval-* tool.
  * Tools register first so the session policy sees them as proxy-owned.
  */
-import type { Api, Schema, ToolDefinition } from "./runtime";
-import { stopXvfb } from "./runtime";
-import { registerSessionPolicy } from "./hooks/session";
+import { ownTools, stopXvfb, type Api, type Schema, type ToolDefinition } from "./runtime";
+import { registerSessionPolicy, variantOf } from "./hooks/session";
 import { register as registerAct } from "./tools/act";
 import { register as registerBudget } from "./tools/budget";
 import { register as registerCode } from "./tools/code";
@@ -25,21 +24,27 @@ const parameterNames = (parameters: ToolDefinition["parameters"]): string[] =>
 		: [];
 
 export default function evalTools(host: Api): void {
-	// The host mounts extension tools as commands inside bash. One place tells the model the exact form
-	// and the parameter names, so that no first call goes to --help.
+	// The host mounts extension tools as commands inside bash unless they are essential. One place tells
+	// the model the exact form and the parameter names, so that no first call goes to --help.
+	const functions = variantOf() === "functions";
 	const pi: Api = Object.create(host);
 	pi.registerTool = (tool) => {
 		if (!tool.name.startsWith("eval-")) return host.registerTool(tool);
+		ownTools.set(tool.name, tool);
 		const names = parameterNames(tool.parameters);
 		const listed = names.length > 0 ? ` Parameters: ${names.join(", ")}.` : "";
 		// No argument is required at the schema: a missing one must reach the tool, whose refusal
 		// names the ready call, instead of the bare validation error of the host. The host object
 		// schema has partial(); the frozen runtime type does not name it.
 		const schema = tool.parameters as Schema & { partial(): Schema };
+		// In the commands variant the call form opens the description: the list of the host cuts a long one.
+		const description = functions ? tool.description : `Invoke inside bash as: ${tool.name} -j '{"<parameter>":<value>}', one single-quoted JSON object.${listed} ${tool.description}`;
 		return host.registerTool({
 			...tool,
 			parameters: schema.partial(),
-			description: `${tool.description}${listed} Invoke inside bash as: ${tool.name} -j '{"<parameter>":<value>}', one single-quoted JSON object.`,
+			description,
+			// Essential tools stay top-level functions next to the command tool.
+			loadMode: functions ? "essential" : tool.loadMode,
 		});
 	};
 	registerRun(pi);

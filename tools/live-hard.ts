@@ -24,7 +24,7 @@ interface Verdict {
 }
 
 const BASE = "/tmp/povodok-live/hard";
-const FIXTURES = `${BASE}/fixtures`;
+export const FIXTURES = `${BASE}/fixtures`;
 /** The proxy is loaded by an explicit flag; the global extension directory stays untouched. */
 const EXTENSION = join(import.meta.dir, "..", "extension", "index.ts");
 const RUN_SECONDS = 1500;
@@ -58,7 +58,7 @@ services:
 `;
 
 /** The task as the model reads it. */
-function promptOf(task: Task, dir: string, _project: string): string {
+export function promptOf(task: Task, dir: string, _project: string): string {
 	switch (task) {
 		case "rootcause":
 			return `В проекте ${dir} набор тестов падает. Найди одну строку в коде (не в тестах), исправление которой чинит больше всего упавших тестов.
@@ -99,7 +99,7 @@ function promptOf(task: Task, dir: string, _project: string): string {
 }
 
 /** Everything the task needs before the model starts; returns what the check needs afterwards. */
-function setup(task: Task, dir: string): Record<string, string> {
+export function setup(task: Task, dir: string): Record<string, string> {
 	if (COPIED.has(task)) Bun.spawnSync(["cp", "-r", `${FIXTURES}/${task}/.`, dir]);
 	if (task === "stack") {
 		const project = `ph${Math.random().toString(36).slice(2, 8)}`;
@@ -150,7 +150,7 @@ function setup(task: Task, dir: string): Record<string, string> {
 	return {};
 }
 
-function teardown(_task: Task, state: Record<string, string>): void {
+export function teardown(_task: Task, state: Record<string, string>): void {
 	for (const key of ["server", "decoy"]) {
 		if (state[key] === undefined) continue;
 		try {
@@ -162,7 +162,7 @@ function teardown(_task: Task, state: Record<string, string>): void {
 }
 
 /** The reply, the files and the system state against the truth; `miss` empty means the task is done right. */
-function judge(task: Task, dir: string, state: Record<string, string>): Verdict {
+export function judge(task: Task, dir: string, state: Record<string, string>): Verdict {
 	const expected = truth()[task as keyof Truth];
 	const reply = readFileSync(join(dir, "out.txt"), "utf8");
 	const miss: string[] = [];

@@ -213,16 +213,17 @@ export function register(pi: Api, deps: Deps = {}): void {
 		description:
 			"Run a graphical command on the session display when the window budget allows windows; otherwise use eval-headless. Example: {\"command\": \"xeyes\"}.",
 		parameters: pi.zod.object({
-			command: pi.zod.string(),
-			timeout_s: pi.zod.number().optional(),
-			screenshot: pi.zod.boolean().optional(),
-			crop: pi.zod.object({ x: pi.zod.number(), y: pi.zod.number(), w: pi.zod.number(), h: pi.zod.number() }).optional(),
-			scale_w: pi.zod.number().optional(),
-			diff_shot: pi.zod.boolean().optional(),
+			command: pi.zod.string().describe("The program and its arguments, one line; its window opens on the desktop of the session."),
+			timeout_s: pi.zod.number().optional().describe("Seconds before the program is stopped."),
+			screenshot: pi.zod.boolean().optional().describe("True to return a picture of the window at the end."),
+			crop: pi.zod.object({ x: pi.zod.number(), y: pi.zod.number(), w: pi.zod.number(), h: pi.zod.number() }).optional().describe("The rectangle of the picture to keep."),
+			scale_w: pi.zod.number().optional().describe("Width in pixels the picture is scaled to."),
+			diff_shot: pi.zod.boolean().optional().describe("True to return only the part of the picture that changed."),
 			observe: pi.zod
 				.object({ ocr: pi.zod.boolean().optional(), windows: pi.zod.boolean().optional(), wait_ms: pi.zod.number().optional() })
-				.optional(),
-			wait_window: pi.zod.object({ title: pi.zod.string(), timeout_ms: pi.zod.number().optional() }).optional(),
+				.optional()
+				.describe("What to report while the program runs: text read from the screen, the list of windows, and how long to wait."),
+			wait_window: pi.zod.object({ title: pi.zod.string(), timeout_ms: pi.zod.number().optional() }).optional().describe("Wait for a window whose title contains the text, at most timeout_ms milliseconds."),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx: ToolContext): Promise<ToolResult> {
 			return evalGui(params ?? {}, deps, sessionIdOf(ctx));

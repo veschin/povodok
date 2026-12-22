@@ -1,6 +1,6 @@
 /** Tests for eval-headless, contract MVP 5.9. All externals are substituted. */
 import { describe, expect, test } from "bun:test";
-import { textOf } from "./helpers";
+import { chainZod, textOf } from "./helpers";
 import { register, type Deps } from "../extension/tools/headless";
 import type { Api, RunResult, Runner, ToolContext } from "../extension/runtime";
 import type { Verdict } from "../src/contract";
@@ -22,12 +22,7 @@ const verdict: Verdict = {
 function mkApi() {
 	const tools: Array<Record<string, unknown>> = [];
 	const api = {
-		zod: {
-			object: (shape: Record<string, unknown>) => ({ shape, optional: () => ({ shape }) }),
-			string: () => ({ optional: () => undefined }),
-			number: () => ({ optional: () => undefined }),
-			boolean: () => ({ optional: () => undefined }),
-		},
+		zod: chainZod() as never,
 		on: () => undefined,
 		registerTool: (tool: Record<string, unknown>) => tools.push(tool),
 		getAllTools: () => [],

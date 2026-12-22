@@ -10,7 +10,7 @@ const TMP = "/tmp/povodok-docker-route-test";
 
 const ok = (stdout = "", code = 0, stderr = ""): RunResult => ({ code, stdout, stderr, ms: 5, truncated: false, command: "x" });
 const schema: Schema = { optional: () => schema, describe: () => schema, min: () => schema, max: () => schema, int: () => schema };
-const zod: ZodLike = { object: () => schema, string: () => schema, number: () => schema, boolean: () => schema, enum: () => schema, union: () => schema, array: () => schema };
+const zod: ZodLike = { object: () => schema, string: () => schema, number: () => schema, boolean: () => schema, enum: () => schema, union: () => schema, array: () => schema, record: () => schema, unknown: () => schema };
 
 interface Call {
 	program: string;
@@ -48,6 +48,46 @@ async function call(tool: ToolDefinition, params: Record<string, unknown>): Prom
 }
 
 const own = (name: string): string => projectName(SESSION, basename(name));
+
+describe("arguments as a model sends them", () => {
+	test("args sent as one JSON text is parsed: an array for raw, an object for run", async () => {
+		const listed = loadTool(() => ok("alpine\n"));
+		const list = await call(listed.tool, { op: "raw", args: '["images"]' });
+		expect([list.isError, listed.calls[0]?.args]).toEqual([undefined, ["images"]]);
+		const started = loadTool(() => ok("id\n"));
+		const run = await call(started.tool, { op: "run", args: '{"name":"demo","image":"alpine"}' });
+		expect([run.isError, started.calls[0]?.program, started.calls[0]?.args?.[0]]).toEqual([undefined, "docker", "run"]);
+	});
+
+	test("a task written next to op counts for a stop; without it the foreign container stays", async () => {
+		const refused = loadTool(() => ok());
+		expect((await call(refused.tool, { op: "stop", args: { container: "web" } })).text).toMatch(/^REFUSED POLICY: container web does not belong to this session/);
+		const allowed = loadTool(() => ok("web\n"));
+		const r = await call(allowed.tool, { op: "stop", args: { container: "web" }, task: "stop web, the owner asked" });
+		expect(r.isError).toBeUndefined();
+		expect(r.text).toContain('at the owner\'s request: "stop web, the owner asked"');
+	});
+
+	test("the owner's words quoted for a container cover its later removal in the session", async () => {
+		const { tool } = loadTool(() => ok("other\n"));
+		expect((await call(tool, { op: "rm", args: { container: "quoted-web" } })).text).toMatch(/^REFUSED POLICY: container quoted-web does not belong to this session/);
+		await call(tool, { op: "stop", args: { container: "quoted-web" }, task: "stop and remove quoted-web" });
+		const removal = await call(tool, { op: "rm", args: { container: "quoted-web" } });
+		expect([removal.isError, removal.text]).toEqual([undefined, "other\n- code=0 time=5 ms"]);
+		expect((await call(tool, { op: "rm", args: { container: "another-web" } })).text).toMatch(/^REFUSED POLICY: container another-web does not belong to this session/);
+	});
+
+	test("ps written as the words of raw lists the containers instead of a refusal", async () => {
+		const { tool, calls } = loadTool(() => ok());
+		const r = await call(tool, { op: "raw", args: ["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"] });
+		expect([r.isError, calls[0]?.program, calls[0]?.args?.[0], r.text]).toEqual([undefined, "docker", "ps", "[]\ntotal=0"]);
+	});
+
+	test("an unknown op names the valid ones", async () => {
+		const { tool } = loadTool(() => ok());
+		expect((await call(tool, { op: "inspect", args: ["web"] })).text).toMatch(/^REFUSED ARGS: unknown operation "inspect"; valid: ps, run/);
+	});
+});
 
 describe("op raw", () => {
 	test("runs the docker arguments as they stand and shows the output", async () => {

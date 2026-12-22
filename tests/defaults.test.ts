@@ -267,6 +267,14 @@ describe("capParallelFlags", () => {
     expect(capParallelFlags("make -j$(nproc)", 2)).toBe("make -j2");
     expect(capParallelFlags("cargo build -j auto", 2)).toBe("cargo build -j2");
   });
+  test("a flag inside quotes is data of another command and stays as written", () => {
+    expect(capParallelFlags("bash -c 'make -j 8 && echo --parallel 4'", 1)).toBeNull();
+    expect(capParallelFlags("git commit -m \"use -j 4\"", 1)).toBeNull();
+    expect(capParallelFlags("echo 'unterminated -j 9", 1)).toBeNull();
+  });
+  test("a flag outside quotes is capped next to a quoted one", () => {
+    expect(capParallelFlags("make -j 8 -C \"my -j 9 dir\"", 2)).toBe("make -j2 -C \"my -j 9 dir\"");
+  });
 });
 
 describe("wrapCommand", () => {

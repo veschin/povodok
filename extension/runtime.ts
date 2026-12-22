@@ -25,6 +25,9 @@ export interface ZodLike {
 	enum(values: readonly string[]): Schema;
 	union(options: Schema[]): Schema;
 	array(item: Schema): Schema;
+	/** A map with string keys and a value of any type; absent in a reduced builder. */
+	record?(key: Schema, value: Schema): Schema;
+	unknown?(): Schema;
 }
 
 // ---- tool surface
@@ -50,6 +53,8 @@ export interface ToolDefinition {
 	strict?: boolean;
 	hidden?: boolean;
 	defaultInactive?: boolean;
+	/** `essential` keeps the tool a top-level function where the host would mount it as a command inside bash. */
+	loadMode?: "essential" | "discoverable";
 	execute(
 		toolCallId: string,
 		params: Record<string, unknown>,
@@ -64,6 +69,8 @@ export interface CallEvent {
 }
 /** Names of the tools this proxy registered; the session policy leaves their calls to the proxy. */
 export const proxyTools = new Set<string>();
+/** The tools this extension registered, by name: a call line of such a tool runs it without the host dispatch. */
+export const ownTools = new Map<string, ToolDefinition>();
 export interface CallContext {
 	cwd: string;
 	sessionManager: { getSessionId(): string };

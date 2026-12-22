@@ -149,6 +149,11 @@ const route = (tool: Route["tool"], reason: string, params: Record<string, unkno
 
 const DOCKER = "docker belongs to eval-docker; the command was not run";
 const DOCKER_MANY = "docker belongs to eval-docker; one container per call; the command was not run";
+const DOCKER_FORM = "docker belongs to eval-docker; a loop or a substitution needs one call per container, the value in place of <value>; the command was not run";
+/** The part of a word the shell fills in: a variable, a substitution or a backtick string. */
+const SHELL_PART = /\$\{[^}]*\}|\$\([^()]*\)|\$\w+|`[^`]*`/g;
+const SHELL_LEFT = /[$`]/;
+const PLACEHOLDER = "<value>";
 const SCOUT = "the host is inspected by eval-scout; the command was not run";
 const SANDBOX = "temporary files live in the workspace of eval-sandbox; the command was not run";
 const HEADLESS = "graphical programs run through eval-headless; the command was not run";
@@ -401,7 +406,11 @@ function searchRoute(head: string, args: string[], dir: string): Route | null {
 }
 
 /** Wrappers that do not change the command the line really runs. */
-const WRAPPERS: Record<string, true> = { sudo: true, env: true, nohup: true, exec: true, command: true, nice: true, timeout: true, setsid: true, time: true, stdbuf: true };
+const WRAPPERS: Record<string, true> = { sudo: true, env: true, nohup: true, exec: true, command: true, nice: true, timeout: true, setsid: true, time: true, stdbuf: true, xargs: true };
+/** Options of xargs that take their value in the next word. */
+const XARGS_VALUE: Record<string, true> = { "-I": true, "-n": true, "-P": true, "-L": true, "-s": true, "-d": true, "-E": true, "-a": true, "--replace": true, "--max-args": true, "--max-procs": true, "--max-lines": true, "--arg-file": true };
+/** Words a loop, a condition or a group starts a command with: the command follows them. */
+const LEADS: Record<string, true> = { if: true, elif: true, do: true, then: true, else: true, "!": true, "{": true, "[": true };
 /** Options of the wrappers that take their value in the next word. */
 const WRAPPER_VALUE: Record<string, true> = { "-u": true, "-g": true, "-C": true, "-D": true, "-r": true, "-t": true, "-T": true, "-U": true, "-p": true, "-a": true, "-h": true, "-s": true, "-k": true, "-n": true, "-N": true, "-o": true, "-e": true, "--signal": true, "--kill-after": true, "--adjustment": true, "-S": true, "--dir": true };
 /** Shells whose `-c` argument is the command that really runs. */
@@ -414,9 +423,14 @@ function effective(tokens: string[]): string[] {
 		const token = tokens[i]!;
 		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
 			i += 1;
+		} else if (LEADS[token] === true) {
+			i += 1;
 		} else if (WRAPPERS[token] === true) {
 			i += 1;
 			if (token === "sudo") while (WRAPPER_VALUE[tokens[i] ?? ""] === true) i += 2;
+			if (token === "xargs") {
+				while (XARGS_VALUE[tokens[i] ?? ""] === true) i += 2;
+			}
 			while (tokens[i]?.startsWith("-")) i += 1;
 			// timeout names the command after its duration.
 			if (token === "timeout" && tokens[i] !== undefined && !tokens[i]!.startsWith("-")) i += 1;
@@ -432,6 +446,8 @@ function expands(line: string): boolean {
 		const ch = line[i]!;
 		if (quote !== "") {
 			if (ch === quote) quote = "";
+			// Inside double quotes the shell still fills a variable, a substitution and a backtick string.
+			else if (quote === '"' && (ch === "$" || ch === "`")) return true;
 			else if (ch === "\\" && quote === '"' && line[i + 1] === quote) i += 1;
 			continue;
 		}
@@ -477,7 +493,11 @@ export function routeOf(command: string, cwd: string, sessionId = "nosession"): 
 		const piped = line.slice(at, start).replace(/\|\|/g, "").includes("|");
 		at = start + text.length;
 		const tokens = effective(tokenizeLine(text)).map(restore);
-		if (tokens.length === 0 || piped || dir === null) continue;
+		if (tokens.length === 0 || dir === null) continue;
+		const docker = tokens[0] === "docker" || tokens[0] === "docker-compose";
+		// A pipe feeds the standard input of this segment: its result depends on what flows in.
+		// Docker work is refused all the same; a refusal runs nothing and names the arguments to give.
+		if (piped && !docker) continue;
 		if (tokens[0] === "cd") {
 			dir = tokens.length === 2 && tokens[1] !== "-" ? resolve(dir, tokens[1] === "~" || tokens[1]!.startsWith("~/") ? `${homedir()}${tokens[1]!.slice(1)}` : tokens[1]!) : null;
 			continue;
@@ -488,11 +508,19 @@ export function routeOf(command: string, cwd: string, sessionId = "nosession"): 
 			const flag = rest.findIndex((token) => /^-[A-Za-z]*c[A-Za-z]*$/.test(token));
 			return flag < 0 ? null : routeOf(rest[flag + 1] ?? "", dir, sessionId);
 		}
-		if (head === "docker" || head === "docker-compose") {
+		if (docker) {
 			const words = rest.filter((token, i) => !REDIRECTION.test(token) && !REDIRECTION.test(rest[i - 1] ?? ""));
-			const found = head === "docker-compose" ? route("eval-docker", DOCKER, { op: "compose", args: { dir, cmd: words } }) : dockerRoute(words, dir);
-			if (found !== null) return found;
-			continue;
+			// A word the shell would fill stands as a placeholder: the call is a form for one container.
+			const substituted = rewritten && words.some((word) => SHELL_LEFT.test(word));
+			const stood = substituted
+				? words.map((word) => {
+						const filled = word.replace(SHELL_PART, PLACEHOLDER);
+						return SHELL_LEFT.test(filled) ? PLACEHOLDER : filled;
+					})
+				: words;
+			const found = head === "docker-compose" ? route("eval-docker", DOCKER, { op: "compose", args: { dir, cmd: stood } }) : dockerRoute(stood, dir);
+			if (found === null) continue;
+			return substituted ? { ...found, reason: DOCKER_FORM } : found;
 		}
 		if (rewritten) continue;
 		if (HOST[head] === true) return route("eval-scout", SCOUT, {});

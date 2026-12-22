@@ -70,11 +70,17 @@ describe("docker", () => {
 		expect(call("docker restart web")).toBe(`eval-docker -j '{"op":"raw","args":["restart","web"]${quote}`);
 	});
 
-	test("a line with a variable, a substitution or a redirection is docker work as well: the call carries the words as they stand", () => {
-		expect(call("docker inspect -f '{{.Name}}' $(docker network ls -q) 2>/dev/null | grep -E 'sig|migration'")).toBe(`eval-docker -j '{"op":"raw","args":["inspect","-f","{{.Name}}","$(docker network ls -q)"]}'`);
-		expect(call("docker logs $c > out.log")).toBe(`eval-docker -j '{"op":"logs","args":{"container":"$c"}}'`);
-		expect(call('docker run --rm -v "$PWD:/src" alpine ls /src')).toBe(`eval-docker -j '{"op":"run","args":{"name":"alpine","image":"alpine","cmd":["ls","/src"],"rm":true,"volumes":["$PWD:/src"]}}'`);
+	test("a line with a variable, a substitution or a redirection is docker work as well: the shell's part becomes a placeholder", () => {
+		expect(call("docker inspect -f '{{.Name}}' $(docker network ls -q) 2>/dev/null | grep -E 'sig|migration'")).toBe(`eval-docker -j '{"op":"raw","args":["inspect","-f","{{.Name}}","<value>"]}'`);
+		expect(call("docker logs $c > out.log")).toBe(`eval-docker -j '{"op":"logs","args":{"container":"<value>"}}'`);
+		expect(call('docker run --rm -v "$PWD:/src" alpine ls /src')).toBe(`eval-docker -j '{"op":"run","args":{"name":"alpine","image":"alpine","cmd":["ls","/src"],"rm":true,"volumes":["<value>:/src"]}}'`);
 		expect(call("docker ps > out.txt")).toBe(`eval-docker -j '{"op":"ps"}'`);
+	});
+
+	test("a call shaped by a loop names one container and asks for one call each", () => {
+		const route = routeOf('for c in $(cat names.txt); do docker inspect -f "{{.State.Status}}" "$c"; docker rm -f "$c"; done', cwd, SESSION);
+		expect(route?.call).toBe(`eval-docker -j '{"op":"raw","args":["inspect","-f","{{.State.Status}}","<value>"]}'`);
+		expect(route?.reason).toBe("docker belongs to eval-docker; a loop or a substitution needs one call per container, the value in place of <value>; the command was not run");
 	});
 
 	test("several containers in one rm call name the first; the reason asks for one call each", () => {
@@ -169,13 +175,27 @@ describe("line shapes", () => {
 	});
 
 	test("a segment fed by a pipe keeps its input and stays in eval-run", () => {
-		for (const command of ["cat list.txt | grep -r foo .", "ls | rg foo", "echo '{\"a\":1}' | curl -s -d @- https://example.com", "echo hi | docker exec -i web sh"]) {
+		for (const command of ["cat list.txt | grep -r foo .", "ls | rg foo", "echo '{\"a\":1}' | curl -s -d @- https://example.com"]) {
 			expect(call(command)).toBeNull();
 		}
 	});
 
+	test("a loop body, a condition, xargs and a pipe do not carry docker past the tool", () => {
+		for (const command of [
+			"for n in $(cat names.txt); do docker inspect -f '{{.State.Status}}' \"$n\"; done",
+			"while true; do docker ps; sleep 1; done",
+			"if docker ps; then echo ok; fi",
+			"xargs -r docker rm < list.txt",
+			"cat list.txt | xargs docker rm",
+			"docker ps -aq | xargs -r docker rm",
+			"echo hi | docker exec -i web sh",
+		]) {
+			expect(routeOf(command, cwd, SESSION)?.tool).toBe("eval-docker");
+		}
+	});
+
 	test("a search or a request the shell would rewrite stays in eval-run", () => {
-		for (const command of ["rg foo {a,b}", "curl -s \"$(cat url)\"", "rg foo $HOME"]) {
+		for (const command of ["rg foo {a,b}", "curl -s \"$(cat url)\"", "rg foo $HOME", 'grep -rn "loadMode" "$pkg/types"', 'rg -n "a|b" "$dir"']) {
 			expect(call(command)).toBeNull();
 		}
 	});

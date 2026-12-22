@@ -2,7 +2,7 @@
  * eval-rg: controlled full-text search via ripgrep.
  * Contract MVP 5.7: hard argument limits, absolute roots only, paged output.
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { estimateTokens, num, refused, run, str, tail, text, type Api, type RunResult, type Runner, type ToolDefinition, type ToolResult } from "../runtime";
 
@@ -103,6 +103,26 @@ export function buildArgs(opts: {
 	return args;
 }
 
+const isFile = (path: string): boolean => {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+};
+
+/** Per-file counts from the lines of `rg --count`: `file: number`; a file as the root prints the number alone. */
+function countsOf(stdout: string, root: string): Array<[string, number]> {
+	const counts: Array<[string, number]> = [];
+	for (const line of stdout.split("\n").filter((line) => line.length > 0).map((line) => relativeLine(line, root))) {
+		const pair = /^(.*?):\s*(\d+)$/u.exec(line);
+		const bare = /^(\d+)$/u.exec(line);
+		if (pair !== null) counts.push([pair[1]!, Number(pair[2])]);
+		else if (bare !== null) counts.push([root, Number(bare[1])]);
+	}
+	return counts;
+}
+
 export function register(pi: Api, deps: Deps = {}): void {
 	const doRun = deps.run ?? run;
 	const now = deps.now ?? (() => Date.now());
@@ -113,21 +133,21 @@ export function register(pi: Api, deps: Deps = {}): void {
 		description:
 			'Search a project directory with ripgrep. Use to find code, files or string occurrences; root must be absolute. Example: eval-rg {"pattern": "export", "root": "/home/user/project/src"}',
 		parameters: pi.zod.object({
-			pattern: pi.zod.string().optional(),
-			patterns: pi.zod.array(pi.zod.string()).optional(),
-			root: pi.zod.string(),
-			limit: pi.zod.number().optional(),
-			per_file: pi.zod.number().optional(),
-			around: pi.zod.number().optional(),
-			count_only: pi.zod.boolean().optional(),
-			case: pi.zod.boolean().optional(),
-			timeout_s: pi.zod.number().optional(),
-			fixed: pi.zod.boolean().optional(),
-			files: pi.zod.boolean().optional(),
-			skip: pi.zod.number().optional(),
-			page: pi.zod.number().optional(),
-			summary_only: pi.zod.boolean().optional(),
-			glob: pi.zod.union([pi.zod.string(), pi.zod.array(pi.zod.string())]).optional(),
+			pattern: pi.zod.string().optional().describe("Regular expression to find; case-insensitive by default."),
+			patterns: pi.zod.array(pi.zod.string()).optional().describe("Several expressions; a line matches when it fits one of them."),
+			root: pi.zod.string().describe("Absolute directory to search; never / or the home directory."),
+			limit: pi.zod.number().optional().describe("Most matches to show; a next_page cursor follows when cut."),
+			per_file: pi.zod.number().optional().describe("Most matches in one file."),
+			around: pi.zod.number().optional().describe("Lines of context before and after each match."),
+			count_only: pi.zod.boolean().optional().describe("True to count the matches per file instead of listing them."),
+			case: pi.zod.boolean().optional().describe("True for a case-sensitive search."),
+			timeout_s: pi.zod.number().optional().describe("Seconds before the search stops."),
+			fixed: pi.zod.boolean().optional().describe("True when the pattern is a plain text, not a regular expression."),
+			files: pi.zod.boolean().optional().describe("True to list the files with a match instead of the lines."),
+			skip: pi.zod.number().optional().describe("Matches to skip before showing."),
+			page: pi.zod.number().optional().describe("Number of the next window of an earlier cut result."),
+			summary_only: pi.zod.boolean().optional().describe("True for the counts alone."),
+			glob: pi.zod.union([pi.zod.string(), pi.zod.array(pi.zod.string())]).optional().describe('File pattern such as "*.ts" or ["*.ts", "!*.test.ts"].'),
 		}),
 		execute: async (
 			_toolCallId: string,
@@ -191,11 +211,7 @@ export function register(pi: Api, deps: Deps = {}): void {
 
 			if (countOnly) {
 				// rg --count prints "file: count" lines; the body ranks files, no match lines.
-				const counts: Array<[string, number]> = [];
-				for (const line of allLines) {
-					const m = /^(.*):(\d+)$/u.exec(line);
-					if (m !== null) counts.push([m[1], Number(m[2])]);
-				}
+				const counts = countsOf(result.stdout, root);
 				counts.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 				const total = counts.reduce((sum, [, c]) => sum + c, 0);
 				const summaryLines = counts.slice(0, SUMMARY_FILES).map(([file, count]) => `${file}: ${count}`);
@@ -209,7 +225,9 @@ export function register(pi: Api, deps: Deps = {}): void {
 				return text(JSON.stringify(summary) + (summaryLines.length > 0 ? "\n" + summaryLines.join("\n") : ""));
 			}
 
-			const matchLine = (line: string): boolean => /:\d+:/u.test(line);
+			// A file as the root: rg prints "line:content" with no file name in front.
+			const fileRoot = isFile(root);
+			const matchLine = (line: string): boolean => (fileRoot ? /^\d+:/u : /:\d+:/u).test(line);
 			const page = allLines.slice(skip, skip + limit);
 			const shown = page.length;
 			const more = allLines.length > skip + limit;
@@ -220,6 +238,10 @@ export function register(pi: Api, deps: Deps = {}): void {
 			const counts = new Map<string, number>();
 			if (!files) {
 				for (const line of allLines) {
+					if (fileRoot) {
+						if (matchLine(line)) counts.set(root, (counts.get(root) ?? 0) + 1);
+						continue;
+					}
 					const m = /^(.*?):\d+:/u.exec(line);
 					if (m !== null) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
 				}
@@ -228,14 +250,32 @@ export function register(pi: Api, deps: Deps = {}): void {
 			const summaryLines = ranked.slice(0, SUMMARY_FILES).map(([file, count]) => `${file}: ${count}`);
 			if (ranked.length > SUMMARY_FILES) summaryLines.push(`and ${ranked.length - SUMMARY_FILES} more files`);
 
+			// A file at the per-file limit has more matches than rg printed: one count gives the exact total.
+			let total = matches;
+			let capped = 0;
+			let largest = perFile;
+			if (ranked.some(([, count]) => count >= perFile)) {
+				const counted = await doRun("rg", buildArgs({ patterns: usePatterns, root, per_file: perFile, fixed, files, around, count_only: true, caseSensitive, globs }), { cwd: ctx.cwd, timeoutMs });
+				const totals = countsOf(counted.stdout, root);
+				if (totals.length > 0) {
+					total = totals.reduce((sum, [, count]) => sum + count, 0);
+					for (const [file, count] of totals) {
+						if (count <= (counts.get(file) ?? 0)) continue;
+						capped += 1;
+						largest = Math.max(largest, count);
+					}
+				}
+			}
+
 			const bound = tail(page.join("\n"));
 			const body = bound.truncated ? bound.body + "\n[output truncated]" : bound.body;
 			const cutLines = more ? allLines.slice(skip + limit) : [];
 			const omitted = cutLines.join("\n") + (bound.truncated ? page.join("\n").slice(bound.body.length) : "");
 			const summary: Record<string, unknown> = {
-				matches, shown, skipped: skip, more, files: ranked.length, code: result.code, ms,
+				matches: total, shown, skipped: skip, more: more || capped > 0, files: ranked.length, code: result.code, ms,
 				tokens_saved: estimateTokens(omitted),
 			};
+			if (capped > 0) summary.capped_files = capped;
 			if (more) summary.next_page = skip + limit;
 			// Per-pattern hit counts: how many match lines each pattern matches.
 			if (patterns !== null && !files) {
@@ -256,6 +296,9 @@ export function register(pi: Api, deps: Deps = {}): void {
 			// The ready call for the most useful next step.
 			if (more) {
 				summary.next = pageCall(usePatterns, root, skip + limit);
+			} else if (capped > 0 && !files) {
+				const esc = (value: string): string => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+				summary.next = `eval-rg -j '{"pattern": "${esc(usePatterns[0] ?? "")}", "root": "${esc(root)}", "per_file": ${Math.min(MAX_LIMIT, largest)}}'`;
 			} else if (files) {
 				const first = page[0];
 				if (first !== undefined) summary.next = `read ${first}`;

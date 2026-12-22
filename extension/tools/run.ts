@@ -13,7 +13,7 @@ import { readLoad } from "../../src/host";
 import { getVerdict, startedPids } from "../../src/verdict";
 import type { Verdict } from "../../src/contract";
 import { embeddedToolCall, isToolDispatch, scopeCommand } from "../limits";
-import { HIDDEN_TOOLS } from "../hooks/session";
+import { commandTool, HIDDEN_TOOLS } from "../hooks/session";
 import {
 	commandEnv,
 	expandHome,
@@ -21,6 +21,7 @@ import {
 	getJob,
 	jobsOf,
 	MAX_OUTPUT,
+	ownTools,
 	tail as tailText,
 	proxyTools,
 	run as runtimeRun,
@@ -411,7 +412,38 @@ function finished(
 	return text(w.window ? `${status}\n${w.window}` : status);
 }
 
-export async function executeCommand(params: Record<string, unknown>, ctx: ToolContext, deps: RunDeps): Promise<ToolResult> {
+/** What the host passes to a tool call; a call line of an own tool hands it on to that tool. */
+interface Invocation {
+	toolCallId: string;
+	signal: AbortSignal | undefined;
+	onUpdate: undefined;
+}
+
+/**
+ * A call line of an own tool in the functions variant, where no native shell lies beneath the
+ * command tool: `eval-rg -j '{…}'`, `eval-rg '{"…"}'`. The tool runs here with the parameters as given.
+ */
+function ownCall(line: string): { tool: ToolDefinition; params: Record<string, unknown> } | { error: ToolResult } | null {
+	const match = /^(eval-[a-z]+)(?:\s+-j)?\s+'?(\{.*\})'?$/.exec(line.trim());
+	const tool = match === null ? undefined : ownTools.get(match[1]!);
+	if (tool === undefined) return null;
+	try {
+		const params = JSON.parse(match![2]!) as unknown;
+		if (params === null || typeof params !== "object" || Array.isArray(params)) throw new Error("not an object");
+		return { tool, params: params as Record<string, unknown> };
+	} catch {
+		return { error: refused("ARGS", `the arguments of ${tool.name} are not one JSON object`, `${tool.name} {"<parameter>": <value>}`) };
+	}
+}
+
+/** Usage of an own tool for `--help`: its description and the names of its parameters. */
+function helpOf(tool: ToolDefinition): string {
+	const shape = (tool.parameters as { shape?: Record<string, unknown> } | null)?.shape;
+	const names = shape === undefined || shape === null ? [] : Object.keys(shape);
+	return `${tool.name} — ${tool.description}${names.length > 0 ? `\nParameters: ${names.join(", ")}` : ""}`;
+}
+
+export async function executeCommand(params: Record<string, unknown>, ctx: ToolContext, deps: RunDeps, invocation: Invocation = { toolCallId: "", signal: undefined, onUpdate: undefined }): Promise<ToolResult> {
 	const sessionId = sessionIdOf(ctx);
 	const state = sessionOf(sessionId, ctx.cwd);
 	// A page request continues a stored cut window; nothing runs again.
@@ -468,14 +500,26 @@ export async function executeCommand(params: Record<string, unknown>, ctx: ToolC
 	// The reason of a request above the defaults is capped at 200 characters; the schema builder cannot cap strings.
 	if (str(params["reason"]).length > 200) return failCorrected("git status");
 
-	// 3. Mounted OMP commands go to the host; a flag-style call is rewritten into the JSON form first.
+	// 3. A call line of a tool: a flag-style call is rewritten into the JSON form first. Without the native
+	// shell beneath the command tool (functions variant) an own tool runs here and a host tool is a function
+	// of its own; otherwise the host dispatches the line.
 	const normalized = normalizeToolCall(command);
-	if (normalized !== null) {
-		if (!ctx.invokeTool) return refused("HOST", "the host dispatch is not reachable here", JSON.stringify({ command }));
+	if (ctx.invokeTool === undefined) {
+		const line = (normalized ?? command).trim();
+		if (/^eval-[a-z]+\s+--help$/.test(line)) {
+			const tool = ownTools.get(line.split(/\s+/)[0]!);
+			if (tool !== undefined) return text(helpOf(tool));
+		}
+		const own = ownCall(line);
+		if (own !== null) return "error" in own ? own.error : await own.tool.execute(invocation.toolCallId, own.params, invocation.signal, invocation.onUpdate, ctx);
+		// The hidden raw tools keep the names of ordinary shell programs: they are no functions here.
+		if (isToolDispatch(line, new Set([...mounted].filter((name) => !HIDDEN_TOOLS.has(name)))) && !HIDDEN_TOOLS.has(line.split(/\s+/)[0] ?? "")) {
+			const head = line.split(/\s+/)[0]!;
+			return refused("ARGS", `${head} is a tool of its own in this session: call it as a function, not on a command line`, head);
+		}
+	} else if (normalized !== null) {
 		return await ctx.invokeTool({ command: normalized });
-	}
-	if (isToolDispatch(command, mounted)) {
-		if (!ctx.invokeTool) return refused("HOST", "the host dispatch is not reachable here", JSON.stringify({ command }));
+	} else if (isToolDispatch(command, mounted)) {
 		return await ctx.invokeTool({ command });
 	}
 	// 3b. A tool call the host left alone because the line carries an operator inside its quotes, a
@@ -683,14 +727,22 @@ export async function executeCommand(params: Record<string, unknown>, ctx: ToolC
 	return text(w.window ? `${status}\n${w.window}` : status);
 }
 
+/**
+ * The host keeps about 128 characters of a description in the function list: the routes come first,
+ * so the model reads what goes where before any refusal teaches it.
+ */
+const DESCRIPTION =
+	'Shell for work no eval-* tool owns. Routes: docker=eval-docker, curl=eval-net, rg=eval-rg, host=eval-scout, tmp=eval-sandbox. ' +
+	'Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}';
+
 export function register(pi: Api, deps: RunDeps = {}): void {
-	proxyTools.add("bash");
+	const name = commandTool();
+	proxyTools.add(name);
 	const definition: ToolDefinition = {
-		name: "bash",
+		name,
 		label: "eval-run",
 		strict: true,
-		description:
-			'Run one shell command under host limits, for work no eval-* tool owns. Refused here with the ready call of their tool: docker, curl, wget, rg, recursive grep, nproc, free, uptime, mktemp and graphical programs. Overlong output is cut into windows; repeat the same call with {"page":<next_page>} to continue. Example: {"command":"git status"}',
+		description: DESCRIPTION,
 		parameters: pi.zod.object({
 			command: pi.zod.string().describe("One shell command line. Absolute paths only. Omit it when job is given.").optional(),
 			timeout_s: pi.zod.number().int().min(1).max(3600).optional(),
@@ -705,8 +757,8 @@ export function register(pi: Api, deps: RunDeps = {}): void {
 			delta: pi.zod.boolean().optional(),
 			on_deadline: pi.zod.enum(["detach"]).optional(),
 		}),
-		execute: (_toolCallId, params, _signal, _onUpdate, ctx) =>
-			executeCommand(params, ctx, { ...deps, toolNames: deps.toolNames ?? (() => pi.getAllTools().map((tool) => tool.name)) }),
+		execute: (toolCallId, params, signal, onUpdate, ctx) =>
+			executeCommand(params, ctx, { ...deps, toolNames: deps.toolNames ?? (() => pi.getAllTools().map((tool) => tool.name)) }, { toolCallId, signal, onUpdate }),
 	};
 	pi.registerTool(definition);
 }

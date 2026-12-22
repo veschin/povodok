@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { textOf } from "./helpers";
+import { chainZod, textOf } from "./helpers";
 import { existsSync, statSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { register } from "../extension/tools/net";
@@ -31,14 +31,7 @@ function harness(responses: Array<Partial<RunResult> | Error>) {
 	};
 	const tools: unknown[] = [];
 	const pi: Api = {
-		zod: {
-			object: (shape: Record<string, unknown>) => ({ shape, optional: () => ({ shape }) }) as never,
-			string: () => ({ max: () => ({ optional: () => ({}) }), optional: () => ({}), array: () => ({ optional: () => ({}) }) }) as never,
-			number: () => ({ int: () => ({ min: () => ({ max: () => ({ optional: () => ({}) }) }) }), optional: () => ({}) }) as never,
-			boolean: () => ({ optional: () => ({}) }) as never,
-			array: () => ({ optional: () => ({}) }) as never,
-			union: () => ({ optional: () => ({}) }) as never,
-		},
+		zod: chainZod() as never,
 		on: () => {},
 		registerTool: (t: unknown) => { tools.push(t); },
 		getAllTools: () => [],

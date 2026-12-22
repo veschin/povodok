@@ -269,10 +269,10 @@ export function register(pi: Api, deps: Deps = {}): void {
 		description:
 			"Guarded mutating actions: git-push, chezmoi-apply, pacman, rm; each previews first without confirm. args is one string of words, cwd names the directory of the action. Example: {\"action\": \"git-push\", \"args\": \"origin main\", \"cwd\": \"/absolute/path/to/repository\"}",
 		parameters: pi.zod.object({
-			action: pi.zod.string(),
-			args: pi.zod.string().optional(),
-			cwd: pi.zod.string().optional(),
-			confirm: pi.zod.string().optional(),
+			action: pi.zod.enum([...ACTIONS]).describe("git-push pushes a branch; chezmoi-apply applies the dotfiles; pacman installs or removes packages; rm removes files of the session workspace."),
+			args: pi.zod.string().optional().describe('One string of words: "origin main" for git-push, "-S ripgrep" for pacman, "build dist" for rm.'),
+			cwd: pi.zod.string().optional().describe("Absolute directory of the action; the working directory by default."),
+			confirm: pi.zod.string().optional().describe('The first call previews and asks to repeat it with "confirm"; the second call with that word runs the action.'),
 		}),
 		execute: async (
 			_toolCallId: string,

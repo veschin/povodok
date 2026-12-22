@@ -11,20 +11,53 @@ import { localScripts, readTextScript, screenCommand, screenCommandDeep, screenL
 import { getVerdict, startedPids } from "../../src/verdict";
 import type { Verdict } from "../../src/contract";
 import { isToolDispatch, scopeCommand, wrapPersistent } from "../limits";
-import { proxyTools, sessionIdOf, toolNames, type Api, type CallContext, type CallEvent, type CallResult } from "../runtime";
+import { ownTools, proxyTools, sessionIdOf, toolNames, type Api, type CallContext, type CallEvent, type CallResult } from "../runtime";
 import { appendFileSync } from "node:fs";
 import { ensureSandbox } from "../../src/sandbox";
 
 /** Host tools the proxy replaces: never active in a povodok session. */
 export const HIDDEN_TOOLS = new Set(["eval", "grep", "glob", "find", "web_search"]);
 
+/**
+ * `functions`: every tool is a top-level function and the command tool is named eval-run; the native
+ * shell stays hidden. `commands`: the tools are commands inside the command tool, which shadows the
+ * native shell under its name. Read at every use, so tests and hosts switch it per process.
+ */
+export const variantOf = (): "commands" | "functions" => (process.env["POVODOK_TOOLS"] === "commands" ? "commands" : "functions");
+
 /** Name under which the command tool shadows the native shell; delegation to that shell is same-name only. */
 const COMMAND_TOOL = "bash";
+
+/** Name of the command tool: its own in the functions variant, that of the native shell otherwise. */
+export const commandTool = (): string => (variantOf() === "functions" ? "eval-run" : COMMAND_TOOL);
 
 /** The command tool in the inventory: by its role, never as one name among the native tools. */
 export const COMMAND_TOOL_LINE =
 	"bash: the proxy command tool (label eval-run). JSON input; one command; limits per command. " +
 	"Every command goes through it; the work of the other eval-* tools is refused with their ready call; the tools are listed under Tool Commands.";
+const COMMAND_LINE_FUNCTIONS = "eval-run: the shell command tool under host limits, for work no other eval-* tool owns.";
+
+/** Host tools never active in a session: those the proxy replaces, and in the functions variant the native shell too. */
+const hiddenTools = (): Set<string> => (variantOf() === "functions" ? new Set([...HIDDEN_TOOLS, COMMAND_TOOL]) : HIDDEN_TOOLS);
+
+/** The tool that does the work of a host tool the session hides; an agent that asks for the old name gets it. */
+const REPLACEMENTS: Record<string, string[]> = { [COMMAND_TOOL]: ["eval-run"], grep: ["eval-rg"], glob: ["eval-rg"], find: ["eval-rg"], web_search: ["eval-net"] };
+
+/**
+ * The active tools of a session: the hidden names leave and bring the tool that does their work, when
+ * the extension registered it. An agent definition still names the host tools: its shell and its search stay.
+ */
+function activeToolsOf(before: string[]): string[] {
+	return [
+		...new Set(
+			before.flatMap((name) => {
+				if (!hiddenTools().has(name)) return [name];
+				if (name === COMMAND_TOOL && variantOf() === "commands") return [name];
+				return (REPLACEMENTS[name] ?? []).filter((tool) => ownTools.has(tool));
+			}),
+		),
+	];
+}
 
 /** The heading and, in the list mode of the host, the one line of names after it; a signature block is left alone. */
 const INVENTORY_HEADING = /(^|\n)# Tool Inventory\n((?:[\w-]+(?:, [\w-]+)*\n)?)/g;
@@ -36,9 +69,9 @@ const INVENTORY_HEADING = /(^|\n)# Tool Inventory\n((?:[\w-]+(?:, [\w-]+)*\n)?)/
 export function ownInventory(systemPrompt: string[]): string[] {
 	return systemPrompt.map((part) =>
 		part.replace(INVENTORY_HEADING, (_match: string, lead: string, names: string) => {
-			const kept = names.trim().split(", ").filter((name) => name !== "" && name !== COMMAND_TOOL && !HIDDEN_TOOLS.has(name));
+			const kept = names.trim().split(", ").filter((name) => name !== "" && name !== COMMAND_TOOL && !hiddenTools().has(name));
 			const line = kept.length > 0 ? `${kept.join(", ")}\n` : "";
-			return `${lead}# Tool Inventory\n${line}${COMMAND_TOOL_LINE}\n`;
+			return `${lead}# Tool Inventory\n${line}${variantOf() === "functions" ? COMMAND_LINE_FUNCTIONS : COMMAND_TOOL_LINE}\n`;
 		}),
 	);
 }
@@ -70,7 +103,7 @@ export function registerSessionPolicy(pi: Api, deps: SessionDeps = {}): void {
 	pi.on("session_start", async (_event, ctx) => {
 		try {
 			const before = toolNames(await pi.getActiveTools());
-			const active = before.filter((name) => !HIDDEN_TOOLS.has(name));
+			const active = activeToolsOf(before);
 			await pi.setActiveTools(active);
 			log(`session_start ${sessionIdOf(ctx)}: before=${before.join(",")} after=${active.join(",")}`);
 		} catch (error) {

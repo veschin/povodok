@@ -368,7 +368,7 @@ function classifySegment(segment: string): CommandClass {
  * one is left alone. Returns null when nothing changed.
  */
 export function capParallelFlags(command: string, threads: number): string | null {
-  const parts = command.split(/(\s+)/);
+  const parts = quotedWords(command);
   const flagNames = ["-j", "--jobs", "-P", "--parallel"];
   const glued = [
     /^-j(\d+|auto|\$\(\s*nproc\s*\))$/,
@@ -378,16 +378,19 @@ export function capParallelFlags(command: string, threads: number): string | nul
   ];
   const nproc = /^\$\(\s*nproc\s*\)$/;
   let changed = false;
-  for (let i = 0; i < parts.length; i += 2) {
-    const token = parts[i];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    // A word that carries a quote is data of the line, never its flag.
+    if (!part.plain) continue;
+    const token = part.text;
     if (flagNames.includes(token)) {
-      const next = parts[i + 2];
-      if (next !== undefined && (/^\d+$/.test(next) || next === "auto" || nproc.test(next))) {
-        const value = next === "auto" || nproc.test(next) ? Number.POSITIVE_INFINITY : Number(next);
+      const next = parts[i + 1];
+      if (next?.plain && (/^\d+$/.test(next.text) || next.text === "auto" || nproc.test(next.text))) {
+        const value = next.text === "auto" || nproc.test(next.text) ? Number.POSITIVE_INFINITY : Number(next.text);
         if (value > threads) {
-          parts[i] = token.startsWith("--") ? `${token}=${threads}` : `${token}${threads}`;
-          parts[i + 1] = "";
-          parts[i + 2] = "";
+          part.text = token.startsWith("--") ? `${token}=${threads}` : `${token}${threads}`;
+          part.sep = "";
+          next.text = "";
           changed = true;
         }
       }
@@ -399,14 +402,47 @@ export function capParallelFlags(command: string, threads: number): string | nul
         const raw = match[1] ?? "";
         const value = raw === "auto" || nproc.test(raw) ? Number.POSITIVE_INFINITY : Number(raw);
         if (value > threads) {
-          parts[i] = flagNames[f].startsWith("--") ? `${flagNames[f]}=${threads}` : `${flagNames[f]}${threads}`;
+          part.text = flagNames[f]!.startsWith("--") ? `${flagNames[f]}=${threads}` : `${flagNames[f]}${threads}`;
           changed = true;
         }
         break;
       }
     }
   }
-  return changed ? parts.join("") : null;
+  return changed ? parts.map((part) => part.text + part.sep).join("") : null;
+}
+
+/**
+ * Words of a command line, each with the whitespace that follows it. Whitespace and flags inside
+ * quotes belong to their word; such a word is not plain and no rule of the line reads it.
+ */
+interface Word {
+  text: string;
+  sep: string;
+  plain: boolean;
+}
+function quotedWords(command: string): Word[] {
+  const words: Word[] = [];
+  let text = "";
+  let plain = true;
+  let quote = "";
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote === "" && /\s/.test(ch)) {
+      let sep = ch;
+      while (i + 1 < command.length && /\s/.test(command[i + 1]!)) sep += command[++i]!;
+      words.push({ text, sep, plain });
+      text = "";
+      plain = true;
+    } else {
+      if (ch === "\\" || ch === '"' || ch === "'") plain = false;
+      if (quote === "" && (ch === '"' || ch === "'")) quote = ch;
+      else if (quote !== "" && ch === quote) quote = "";
+      text += ch;
+    }
+  }
+  if (text !== "") words.push({ text, sep: "", plain });
+  return words;
 }
 
 export function limitsFor(

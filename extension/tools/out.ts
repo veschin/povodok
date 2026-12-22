@@ -55,16 +55,19 @@ export function evalOut(docs: unknown): ToolResult {
 
 /** Registers the eval-out tool in the host. */
 export function register(pi: Api, _deps: Record<string, never> = {}): void {
-	// A record schema of the host coerces nested arrays and objects to strings; unknown keeps the document intact.
-	type SchemaRecord = ZodLike & { unknown(): Schema };
-	const full = pi.zod as unknown as SchemaRecord;
-	const docsSchema = typeof full.unknown === "function" ? full.unknown() : (pi.zod.string() as unknown as Schema);
+	// The document is typed as the object it is: a model that sees no type sends a JSON text instead.
+	const z = pi.zod;
+	const document = typeof z.record === "function" && typeof z.unknown === "function" ? z.record(z.string(), z.unknown()) : z.string();
+	const docsSchema = typeof z.union === "function" && typeof z.array === "function" ? z.union([document, z.array(document)]) : document;
 	pi.registerTool({
 		name: "eval-out",
 		label: "eval-out",
 		description:
-			'Deliver the final answer as ready text: pass one output document. Example: {"docs": {"kind": "answer", "lead": "Result in one line.", "facts": ["Fact one."]}}',
-		parameters: pi.zod.object({ docs: docsSchema.describe("Output document: kind, lead, facts, question.") }),
+			"Deliver the final answer as ready text in the format of the owner: pass one output document, or a list of them. " +
+			'Kinds: brief, report, progress, refusal, answer. Example: {"docs": {"kind": "answer", "lead": "Result in one line.", "facts": ["Fact one."]}}',
+		parameters: pi.zod.object({
+			docs: docsSchema.describe('One document or a list. Every document: {"kind": one of brief, report, progress, refusal, answer; "lead": the result in one line; "facts": sentences; "question": one question when a decision is needed; "table": {"columns": [...], "rows": [[...]]}; "tree": a tree block}.'),
+		}),
 		async execute(
 			_toolCallId: string,
 			params: Record<string, unknown>,

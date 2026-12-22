@@ -136,12 +136,12 @@ describe("mounted dispatch", () => {
 		expect(textOf(out)).toBe("invoked:lsp diagnostics");
 	});
 
-	test("mounted command without host dispatch is a REFUSED HOST line with the corrected call", async () => {
+	test("a host tool without the host dispatch is a function to call, and nothing runs", async () => {
 		const { run, calls } = recording();
 		const out = await executeCommand({ command: "checkpoint save" }, ctx, deps(run));
 		expect(calls).toHaveLength(0);
 		expect(out.isError).toBe(true);
-		expect(textOf(out)).toMatch(/^REFUSED HOST: .+\. Call: \{"command":"checkpoint save"\}$/);
+		expect(textOf(out)).toMatch(/^REFUSED ARGS: checkpoint is a tool of its own in this session: call it as a function, not on a command line\. Call: checkpoint$/);
 	});
 
 	test("a mounted command inside a compound line is refused with the bare call", async () => {

@@ -24,15 +24,23 @@ function verdictWith(ramMb: number): Verdict {
   };
 }
 
+/** A schema that takes every method of the chain. */
+interface Link {
+  optional(): Link;
+  describe(): Link;
+}
+const link: Link = { optional: () => link, describe: () => link };
+
 function makeApi() {
   const tools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown>; description: string }> = [];
   return {
     tools,
     zod: {
       object: (shape: Record<string, unknown>) => ({ shape, optional: () => shape }),
-      string: () => ({ optional: () => "string" }),
-      number: () => ({ optional: () => "number" }),
-      boolean: () => ({ optional: () => "boolean" }),
+      string: () => link,
+      number: () => link,
+      boolean: () => link,
+      enum: () => link,
     },
     on: () => {},
     registerTool: (tool: never) => tools.push(tool as (typeof tools)[number]),

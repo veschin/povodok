@@ -637,3 +637,49 @@ describe("eval-rg: registration", () => {
 		expect(textResult("x").content[0]?.type).toBe("text");
 	});
 });
+
+describe("eval-rg: totals the model can trust", () => {
+	/** Answers a search and, when rg counts, the count lines; every launch is kept. */
+	function counting(called: (args: string[]) => string): { runner: Runner; captured: Captured[] } {
+		const captured: Captured[] = [];
+		const runner: Runner = (program, args, options) => {
+			captured.push({ program, args, options });
+			return Promise.resolve({ code: 0, stdout: called(args), stderr: "", ms: 1, truncated: false, command: program } as RunResult);
+		};
+		return { runner, captured };
+	}
+
+	test("count_only of a file as the root reads the bare number rg prints", async () => {
+		const file = join(SRC, "defaults.ts");
+		const { runner } = counting(() => "84\n");
+		const result = await execute({ run: runner }, { pattern: "ERROR", root: file, count_only: true });
+		const summary = summaryOf(result);
+		expect([summary.matches, summary.files]).toEqual([84, 1]);
+		expect(firstText(result)).toContain(`${file}: 84`);
+	});
+
+	test("a file cut by per_file gets its exact total from one count, and the next call asks for a larger per_file", async () => {
+		const lines = Array.from({ length: 20 }, (_value, i) => `app.ts:${i + 1}: ERROR x`).join("\n");
+		const { runner, captured } = counting((args) => (args.includes("--count") ? "app.log: 84\n" : `${lines}\n`));
+		const result = await execute({ run: runner }, { pattern: "ERROR", root: SRC });
+		const summary = summaryOf(result);
+		expect([summary.matches, summary.shown, summary.more]).toEqual([84, 20, true]);
+		expect(String(summary.next)).toContain('"per_file": 84');
+		expect(captured).toHaveLength(2);
+		expect(captured[1]?.args).toContain("--count");
+	});
+
+	test("a file as the root counts its own lines, and the cut file gets its bare count", async () => {
+		const file = join(SRC, "defaults.ts");
+		const lines = Array.from({ length: 20 }, (_value, i) => `${i + 1}: ERROR x`).join("\n");
+		const { runner, captured } = counting((args) => (args.includes("--count") ? "84\n" : `${lines}\n`));
+		const summary = summaryOf(await execute({ run: runner }, { pattern: "ERROR", root: file }));
+		expect([summary.matches, summary.files, summary.more, captured.length]).toEqual([84, 1, true, 2]);
+	});
+
+	test("a file under per_file costs no second search", async () => {
+		const { runner, captured } = counting(() => "a.ts:3: ERROR x\n");
+		const summary = summaryOf(await execute({ run: runner }, { pattern: "ERROR", root: SRC }));
+		expect([summary.matches, summary.more, captured.length]).toEqual([1, false, 1]);
+	});
+});

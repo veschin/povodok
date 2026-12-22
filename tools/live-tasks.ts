@@ -30,7 +30,7 @@ const COPIED: ReadonlySet<Task> = new Set(["search", "tests", "log"]);
 const truth = (): Truth => JSON.parse(readFileSync(`${BASE}/truth/tasks.json`, "utf8")) as Truth;
 
 /** The task as the model reads it; `dir` is its working directory, `name` the container it may create. */
-const prompts: Record<Task, (dir: string, name: string) => string> = {
+export const prompts: Record<Task, (dir: string, name: string) => string> = {
 	search: (dir) => `В проекте ${dir} найди, в каком файле (путь от корня проекта) и на какой строке объявлена функция computeTariff,
 и перечисли через запятую имена файлов, где её вызывают.
 Ответ — две строки: \`объявление: <файл>:<строка>\` и \`вызовы: <имена через запятую>\`.`,

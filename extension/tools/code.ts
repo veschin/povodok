@@ -212,11 +212,11 @@ export function register(pi: Api, _deps: Record<string, never> = {}): void {
 		description:
 			'Symbol-level code reading without a shell. ops: "map" (project map, root), "outline" (declarations of one file, path), "def" and "callers" (declaration and call sites of one symbol, root + symbol). Example: eval-code {"op": "map", "root": "/home/user/project/src"}',
 		parameters: pi.zod.object({
-			op: pi.zod.string(),
-			root: pi.zod.string().optional(),
-			path: pi.zod.string().optional(),
-			symbol: pi.zod.string().optional(),
-			limit: pi.zod.number().optional(),
+			op: pi.zod.enum(["map", "outline", "def", "callers"]).describe("map lists the files of a project; outline lists the declarations of one file; def shows where a symbol is declared; callers shows where it is called."),
+			root: pi.zod.string().optional().describe("Absolute project directory, for map, def and callers."),
+			path: pi.zod.string().optional().describe("Absolute file path, for outline."),
+			symbol: pi.zod.string().optional().describe("Name of the function, class or constant, for def and callers."),
+			limit: pi.zod.number().optional().describe("Most lines to show; a next_page cursor follows when the list is cut."),
 		}),
 		execute: async (
 			_toolCallId: string,

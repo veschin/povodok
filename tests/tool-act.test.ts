@@ -41,15 +41,23 @@ afterAll(() => {
 });
 
 const ctx = { cwd: "/tmp", sessionManager: { getSessionId: () => "sess-1234" } } as never;
+/** A schema that takes every method of the chain. */
+interface Link {
+	optional(): Link;
+	describe(): Link;
+}
+const link: Link = { optional: () => link, describe: () => link };
 
 function execute(params: Record<string, unknown>, run: Runner, sandbox?: (sessionId: string) => { root: string }) {
 	let result: ToolResult | undefined;
 	const pi = {
 		zod: {
+			// Every builder answers a chain that takes optional() and describe().
+			enum: () => link,
 			object: (shape: Record<string, unknown>) => ({ shape } as never),
-			string: () => ({ optional: () => ({}) } as never),
-			number: () => ({ optional: () => ({}) } as never),
-			boolean: () => ({ optional: () => ({}) } as never),
+			string: () => link,
+			number: () => link,
+			boolean: () => link,
 		},
 		registerTool: (def: { execute: (...a: unknown[]) => Promise<unknown> }) => {
 			result = def.execute("call-1", params, undefined, undefined, ctx) as never;

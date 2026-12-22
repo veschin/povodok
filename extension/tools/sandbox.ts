@@ -75,7 +75,10 @@ export function register(pi: Api, deps: Deps = {}): void {
     description:
       "Session workspace: tmpfs paths, disk status, spill, clean. Example: {}",
     parameters: pi.zod.object({
-      action: pi.zod.string().optional(),
+      action: pi.zod
+        .enum(["path", "status", "spill", "clean"])
+        .optional()
+        .describe("path: the workspace directory for temporary files; status: its space; spill: a file for a large output; clean: remove the workspace."),
     }),
     async execute(_id, params, _signal, _onUpdate, ctx: ToolContext) {
       const raw = str((params ?? {}).action);
